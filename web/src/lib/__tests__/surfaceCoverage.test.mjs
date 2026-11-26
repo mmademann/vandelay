@@ -42,6 +42,7 @@ const stemsRoute = readServer("routes/stems.ts");
 const audioRoute = readServer("routes/audio.ts");
 const trackId = readServer("lib/trackId.ts");
 const extract = readServer("lib/extract.ts");
+const source = readServer("lib/source.ts");
 const transport = read("components/multi/MultiTransport.tsx");
 
 /** Body of a balanced call, e.g. every `saveSlotSettings(...)`. */
@@ -843,9 +844,9 @@ section("12l. an uploaded file is a track like any other");
      /\^up-\[0-9a-f\]\{12\}\$/.test(trackId) && !/replace|sanitiz/i.test(trackId),
      "these ids are interpolated into filesystem paths");
   ok("separation accepts an id for audio already on disk",
-     /const id = parsed\.data\.id \?\? \(parsed\.data\.url \? extractVideoId\(parsed\.data\.url\) : null\)/.test(stemsRoute)
+     /const id = parsed\.data\.id \?\? source\?\.id \?\? null/.test(stemsRoute)
        && /parsed\.data\.id && existsSync\(cached\)/.test(stemsRoute),
-     "an upload has no YouTube page, so sending yt-dlp after its id fails");
+     "an upload has no source page, so sending yt-dlp after its id fails");
   ok("the picker drives both entry points through one poll",
      /async function separateAndWait\(/.test(picker)
        && (picker.match(/separateAndWait\(/g) ?? []).length >= 3,
@@ -853,6 +854,40 @@ section("12l. an uploaded file is a track like any other");
   ok("the upload sends its filename encoded",
      /"x-filename": encodeURIComponent\(file\.name\)/.test(picker),
      "a header cannot carry the non-ASCII characters real filenames have");
+}
+
+section("12n. a Bandcamp track is a track like any other");
+{
+  // The whole pipeline used to assume an 11-character YouTube id that could be turned back
+  // into the page it came from. Bandcamp breaks that assumption in both directions.
+  ok("the URL is what reaches yt-dlp, not an id rebuilt into a watch link",
+     /export async function extractAudio\(trackId: string, sourceUrl\?: string\)/.test(extract)
+       && /const url = sourceUrl \?\? `https:\/\/www\.youtube\.com\/watch\?v=\$\{trackId\}`/.test(extract),
+     "rebuilding the URL from the id is what made every non-YouTube host impossible");
+  ok("the picker sends the typed link through untouched",
+     /await separateAndWait\(\{ url: sourceUrl\(trimmed\) \}/.test(picker)
+       && !/extractVideoId/.test(picker),
+     "parsing an id out client-side throws away everything that is not a YouTube URL");
+  ok("the picker keys its poll on the id the server resolved",
+     /const id = data\.id \?\? fallbackId/.test(picker),
+     "a Bandcamp id lives in the page, so the client cannot know it before the POST returns");
+  ok("a Bandcamp id is derived from the canonical URL, not the referral tag",
+     /url\.pathname\.replace\(\/\\\/\$\/, ""\)/.test(source) && /toLowerCase\(\)/.test(source)
+       && /createHash\("sha1"\)/.test(source),
+     "the same track arriving from two places would otherwise separate twice under two ids");
+  ok("only single tracks are accepted, not albums",
+     /\^\\\/track\\\/\[\^\/\]\+\\\/\?\$/.test(source),
+     "an album is a playlist, and this pipeline is one track to one id to one set of stems");
+  ok("the Bandcamp id shape is in the allowlist",
+     /\^bc-\[0-9a-f\]\{12\}\$/.test(trackId) && /BANDCAMP_ID\.test\(id\)/.test(trackId),
+     "an id the path check rejects separates fine and then will not play");
+  ok("browser cookies go to YouTube only",
+     /function cookieArgs\(url: string\)/.test(extract)
+       && /youtube\\\.com\|youtu\\\.be/.test(extract),
+     "only YouTube runs the bot check; everyone else just gets a Keychain prompt for nothing");
+  ok("an id that cannot be reversed is never sent back as a URL",
+     /\^\[a-zA-Z0-9_-\]\{11\}\$\/\.test\(id\)/.test(read("lib/trackApi.ts")),
+     "resolveTrackFromId would send the server after a video that never existed");
 }
 
 section("12m. the sweep filter reaches live AND export");

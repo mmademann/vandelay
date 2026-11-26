@@ -215,13 +215,27 @@ export const DEFAULT_CHOP_SETTINGS: ChopSettings = {
   holdSong: true,
 };
 
-/** Slice lengths the picker offers, longest first. Two beats is a half-bar rewind. */
+/**
+ * Slice lengths the picker offers, longest first, as a plain count of beats.
+ *
+ * Densest around 1, because that is where a chop reads as a rewind onto something you can
+ * name rather than as a texture: 2 is a half-bar, 3/2 and 3/4 are the dotted pair either
+ * side of a beat, 2/3 is the triplet one. Four is a whole bar at the top; 1/6 and 1/8 are
+ * the fast rolls at the bottom, and the straight and triplet sides are carried equally far
+ * down so one feel is not better served than the other.
+ */
 export const CHOP_SLICES: { label: string; beats: number }[] = [
+  { label: "4", beats: 4 },
   { label: "2", beats: 2 },
+  { label: "3/2", beats: 1.5 },
   { label: "1", beats: 1 },
+  { label: "3/4", beats: 0.75 },
+  { label: "2/3", beats: 2 / 3 },
   { label: "1/2", beats: 0.5 },
   { label: "1/3", beats: 1 / 3 },
   { label: "1/4", beats: 0.25 },
+  { label: "1/6", beats: 1 / 6 },
+  { label: "1/8", beats: 0.125 },
 ];
 
 const CHOP_SETTINGS_KEY = "vandelay:multi:chop-settings:v1";

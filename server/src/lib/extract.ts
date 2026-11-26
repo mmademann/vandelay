@@ -21,21 +21,28 @@ export interface TrackInfo {
   path: string;
 }
 
-export async function extractAudio(videoId: string): Promise<TrackInfo> {
-  const wavPath = join(CACHE_DIR, `${videoId}.wav`);
-  const url = `https://www.youtube.com/watch?v=${videoId}`;
+/**
+ * Fetch a track by id, downloading it if it is not already cached.
+ *
+ * `sourceUrl` is the page to fetch from. It is optional only because a YouTube id rebuilds
+ * its own watch URL; every other source (Bandcamp) carries an id that cannot be reversed, so
+ * the caller has to hand the URL over — see `resolveSource`.
+ */
+export async function extractAudio(trackId: string, sourceUrl?: string): Promise<TrackInfo> {
+  const wavPath = join(CACHE_DIR, `${trackId}.wav`);
+  const url = sourceUrl ?? `https://www.youtube.com/watch?v=${trackId}`;
 
   const meta = await fetchMetadata(url);
   if (meta.duration > MAX_DURATION_SECONDS) {
-    throw new Error(`Video too long (${meta.duration}s). Max ${MAX_DURATION_SECONDS}s.`);
+    throw new Error(`Track too long (${meta.duration}s). Max ${MAX_DURATION_SECONDS}s.`);
   }
 
   if (existsSync(wavPath) && statSync(wavPath).size > 0) {
-    return { id: videoId, title: meta.title, duration: meta.duration, path: wavPath };
+    return { id: trackId, title: meta.title, duration: meta.duration, path: wavPath };
   }
 
   await downloadAndTranscode(url, wavPath);
-  return { id: videoId, title: meta.title, duration: meta.duration, path: wavPath };
+  return { id: trackId, title: meta.title, duration: meta.duration, path: wavPath };
 }
 
 interface YtDlpMeta {
@@ -56,13 +63,23 @@ interface YtDlpMeta {
  * keep fresh. macOS will ask for Keychain access the first time. Override the browser with
  * YTDLP_COOKIES_FROM_BROWSER (any value yt-dlp accepts: firefox, safari, brave, …), or set
  * it empty to go back to anonymous requests.
+ *
+ * Only YouTube asks, so only YouTube pays for it — handing a Bandcamp fetch the browser's
+ * whole cookie jar buys nothing and costs a Keychain prompt.
  */
 const COOKIE_BROWSER = process.env.YTDLP_COOKIES_FROM_BROWSER ?? "chrome";
-const COOKIE_ARGS = COOKIE_BROWSER ? ["--cookies-from-browser", COOKIE_BROWSER] : [];
+
+function cookieArgs(url: string): string[] {
+  if (!COOKIE_BROWSER) return [];
+  let host = "";
+  try { host = new URL(url).hostname; } catch { return []; }
+  const isYouTube = /(^|\.)(youtube\.com|youtu\.be)$/i.test(host);
+  return isYouTube ? ["--cookies-from-browser", COOKIE_BROWSER] : [];
+}
 
 function fetchMetadata(url: string): Promise<YtDlpMeta> {
   return new Promise((resolve, reject) => {
-    const proc = spawn("yt-dlp", [...COOKIE_ARGS, "--dump-json", "--no-playlist", url]);
+    const proc = spawn("yt-dlp", [...cookieArgs(url), "--dump-json", "--no-playlist", url]);
     let out = "";
     let err = "";
     proc.stdout.on("data", (d) => (out += d.toString()));
@@ -165,8 +182,9 @@ async function downloadAndTranscode(url: string, outPath: string): Promise<void>
 function attemptDownload(url: string, outPath: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const ytdlp = spawn("yt-dlp", [
-      ...COOKIE_ARGS,
-      // Prefer m4a — the opus (251) path 403s more often when piped to stdout.
+      ...cookieArgs(url),
+      // Prefer m4a — the opus (251) path 403s more often when piped to stdout. Bandcamp's
+      // free stream is mp3 only, so it falls through to the second branch.
       "-f",
       "bestaudio[ext=m4a]/bestaudio",
       "--no-playlist",

@@ -1153,7 +1153,7 @@ export function MultiTransport({ masterSettings, slotCount, referenceSlotId, act
             {chopPanelOpen && (
               <div
                 ref={chopPanelRef}
-                className="absolute left-0 top-full mt-1 z-50 w-72 rounded-md border border-amber-500/20 bg-zinc-900/95 shadow-xl ring-1 ring-border/30 backdrop-blur-sm"
+                className="absolute left-0 top-full mt-1 z-50 w-80 rounded-md border border-amber-500/20 bg-zinc-900/95 shadow-xl ring-1 ring-border/30 backdrop-blur-sm"
               >
                 <div className="flex items-center justify-between px-3 pt-3">
                   <span className="text-[10px] font-semibold uppercase tracking-widest text-amber-300/80">Chop</span>
@@ -1165,15 +1165,15 @@ export function MultiTransport({ masterSettings, slotCount, referenceSlotId, act
                 </p>
                 <div className="flex flex-col gap-3 p-3">
 
-                  <div className="flex items-center gap-2">
-                    <span className="w-12 shrink-0 text-[10px] uppercase tracking-widest text-foreground/35">Repeat</span>
-                    <div className="flex gap-1">
+                  <div className="flex items-start gap-2">
+                    <span className="w-12 shrink-0 pt-1 text-[10px] uppercase tracking-widest text-foreground/35">Repeat</span>
+                    <div className="flex flex-wrap gap-1">
                       {CHOP_SLICES.map((sl) => (
                         <button
                           key={sl.label}
                           type="button"
                           onClick={() => onChopSettingsChange({ ...chopSettings, sliceBeats: sl.beats })}
-                          title={`${sl.label} of a beat`}
+                          title={sl.beats >= 1 ? `${sl.label} beat${sl.beats === 1 ? "" : "s"}` : `${sl.label} of a beat`}
                           className={`rounded px-2 py-1 text-[11px] font-bold tabular-nums transition ${
                             Math.abs(chopSettings.sliceBeats - sl.beats) < 1e-6
                               ? "bg-amber-500/25 text-amber-300 ring-1 ring-amber-400/40"

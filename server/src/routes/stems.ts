@@ -2,7 +2,7 @@ import { Router } from "express";
 import { existsSync, statSync, createReadStream, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { extractVideoId } from "../lib/youtube.js";
+import { resolveSource } from "../lib/source.js";
 import { extractAudio, CACHE_DIR } from "../lib/extract.js";
 import { recordHistory, readHistory } from "../lib/history.js";
 import { isValidTrackId } from "../lib/trackId.js";
@@ -10,8 +10,8 @@ import { separateStems, stemsReady, stemsMp3Ready, stemMp3Path, transcodeStems, 
 
 const router = Router();
 
-// Either a YouTube URL to fetch, or the id of a track already on disk — which is what an
-// upload is by the time it gets here.
+// Either a URL to fetch (YouTube or Bandcamp), or the id of a track already on disk — which
+// is what an upload is by the time it gets here.
 const PostBody = z.object({ url: z.string().url().optional(), id: z.string().min(1).optional() })
   .refine((b) => b.url !== undefined || b.id !== undefined, { message: "url or id required" });
 
@@ -20,8 +20,9 @@ router.post("/stems", async (req, res) => {
   const parsed = PostBody.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid body" });
 
-  const id = parsed.data.id ?? (parsed.data.url ? extractVideoId(parsed.data.url) : null);
-  if (!id) return res.status(400).json({ error: "Could not extract YouTube video ID" });
+  const source = parsed.data.url ? resolveSource(parsed.data.url) : null;
+  const id = parsed.data.id ?? source?.id ?? null;
+  if (!id) return res.status(400).json({ error: "Unsupported link — paste a YouTube video or a Bandcamp track URL" });
   // The id reaches this route straight from the request body, and below it is interpolated
   // into cache/<id>.wav and stems/htdemucs/<id>/. Every other id-taking route runs this
   // check; the upload path added `id` here and skipped it. CORS is wide open, so any page
@@ -30,15 +31,15 @@ router.post("/stems", async (req, res) => {
 
   try {
     // Download WAV first — demucs needs it on disk before it can start. An uploaded track is
-    // already there, and has no YouTube page to fetch metadata from, so take its title from
-    // history instead of sending yt-dlp after an id that was never a video.
+    // already there, and has no page to fetch metadata from, so take its title from history
+    // instead of sending yt-dlp after an id that was never a video.
     const cached = join(CACHE_DIR, `${id}.wav`);
     const info = parsed.data.id && existsSync(cached)
       ? (() => {
           const known = readHistory().find((h) => h.id === id);
           return { id, title: known?.title ?? id, duration: known?.duration ?? 0, path: cached };
         })()
-      : await extractAudio(id);
+      : await extractAudio(id, source?.url);
 
     // Already fully done — return 200 immediately
     if (stemsReady(id) && stemsMp3Ready(id)) {

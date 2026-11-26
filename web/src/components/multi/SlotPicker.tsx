@@ -21,21 +21,23 @@ interface Props {
   onLibraryUpdated?: (library: LibraryEntry[]) => void;
 }
 
-function extractVideoId(input: string): string {
+/**
+ * What to send the server.
+ *
+ * A link goes through untouched: the server decides what it is, and a Bandcamp track's id
+ * lives in the page rather than the URL, so there is nothing to pull out here. This used to
+ * parse the YouTube id out and rebuild a watch URL around it, which quietly made every other
+ * host impossible. A bare word is still taken as a YouTube id, which is how the box has
+ * always worked.
+ */
+function sourceUrl(input: string): string {
   try {
     const url = new URL(input);
-    // ?v= param (youtube.com/watch?v=...)
-    const v = url.searchParams.get("v");
-    if (v) return v;
-    // youtu.be/<id> short links
-    if (url.hostname === "youtu.be") {
-      const id = url.pathname.slice(1).split("/")[0];
-      if (id) return id;
-    }
+    if (url.protocol === "http:" || url.protocol === "https:") return url.toString();
   } catch {
-    // not a URL — treat raw input as the ID
+    // not a URL — fall through
   }
-  return input.trim();
+  return `https://www.youtube.com/watch?v=${input}`;
 }
 
 export function SlotPicker({ library: libraryProp, onConfirm, onClose, onLibraryUpdated }: Props) {
@@ -116,18 +118,21 @@ export function SlotPicker({ library: libraryProp, onConfirm, onClose, onLibrary
   /**
    * Kick off separation and poll until the stems land.
    *
-   * Shared by both entry points: a YouTube id and an uploaded file differ only in how the
+   * Shared by both entry points: a pasted link and an uploaded file differ only in how the
    * WAV reaches the server's cache. Once it is there the rest is identical, and duplicating
    * this poll was how the two would drift apart.
    */
-  async function separateAndWait(body: Record<string, string>, id: string, fallbackTitle: string) {
+  async function separateAndWait(body: Record<string, string>, fallbackId: string, fallbackTitle: string) {
     const res = await fetch("/api/stems", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-    const data = await res.json() as { title?: string; error?: string };
+    const data = await res.json() as { id?: string; title?: string; error?: string };
     if (!res.ok) throw new Error(data.error ?? "Server error");
+    // The server resolves the id, because a Bandcamp link does not carry one the way a
+    // YouTube URL does. Everything below — the status poll, the library lookup — keys on it.
+    const id = data.id ?? fallbackId;
     const title = data.title ?? fallbackTitle;
 
     let retries = 0;
@@ -166,12 +171,10 @@ export function SlotPicker({ library: libraryProp, onConfirm, onClose, onLibrary
   async function handleUrlSubmit() {
     const trimmed = urlInput.trim();
     if (!trimmed || separating) return;
-    const id = extractVideoId(trimmed);
-    if (!id) return;
     setUrlError("");
     setSeparating(true);
     try {
-      await separateAndWait({ url: `https://www.youtube.com/watch?v=${id}` }, id, id);
+      await separateAndWait({ url: sourceUrl(trimmed) }, trimmed, trimmed);
     } catch (e) {
       setSeparating(false);
       setUrlError(e instanceof Error ? e.message : "Unknown error");
@@ -179,7 +182,7 @@ export function SlotPicker({ library: libraryProp, onConfirm, onClose, onLibrary
   }
 
   /**
-   * Upload a local file, then separate it exactly like a YouTube track.
+   * Upload a local file, then separate it exactly like a downloaded track.
    *
    * Two steps rather than one: the server needs the audio on disk before demucs can run, and
    * everything downstream — the library, stem picking, sessions — is keyed on a track id. So
@@ -231,7 +234,7 @@ export function SlotPicker({ library: libraryProp, onConfirm, onClose, onLibrary
             onChange={(e) => { setUrlInput(e.target.value); setUrlError(""); }}
             onKeyDown={(e) => { if (e.key === "Enter") handleUrlSubmit(); }}
             disabled={separating}
-            placeholder="Paste YouTube URL…"
+            placeholder="Paste YouTube or Bandcamp URL…"
             className="min-w-0 flex-1 rounded-md border border-border bg-muted/30 px-3 py-1.5 text-sm text-foreground placeholder:text-foreground/40 disabled:opacity-50"
           />
           <button
@@ -281,7 +284,7 @@ export function SlotPicker({ library: libraryProp, onConfirm, onClose, onLibrary
         )}
         {!libraryLoading && library.length === 0 && (
           <div className="py-6 text-center text-sm text-foreground/50">
-            Paste a YouTube URL above to separate your first track
+            Paste a YouTube or Bandcamp URL above to separate your first track
           </div>
         )}
         {!libraryLoading && library.length > 0 && filtered.length === 0 && (

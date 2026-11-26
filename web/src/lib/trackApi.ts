@@ -27,5 +27,11 @@ export async function resolveTrackFromId(id: string): Promise<TrackMeta> {
   const history = (res.ok ? await res.json() : []) as TrackMeta[];
   const fromHistory = history.find((h) => h.id === id);
   if (fromHistory) return fromHistory;
+
+  // Last resort: ask the server to fetch it. Only a YouTube id can be turned back into the
+  // page it came from — an upload or a Bandcamp hash cannot, and sending one would have the
+  // server chase a video that never existed. Those ids only exist because the track is
+  // already on disk, so the two lookups above are the whole answer for them.
+  if (!/^[a-zA-Z0-9_-]{11}$/.test(id)) throw new Error(`Unknown track ${id}`);
   return resolveTrackFromUrl(`https://www.youtube.com/watch?v=${id}`);
 }

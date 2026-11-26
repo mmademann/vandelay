@@ -2,7 +2,7 @@ import { Router } from "express";
 import { existsSync, statSync, createReadStream } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { extractVideoId } from "../lib/youtube.js";
+import { resolveSource } from "../lib/source.js";
 import { extractAudio, ingestUpload, CACHE_DIR } from "../lib/extract.js";
 import { readHistory, recordHistory, removeHistory } from "../lib/history.js";
 import { isValidTrackId } from "../lib/trackId.js";
@@ -39,12 +39,12 @@ router.post("/audio", async (req, res) => {
   if (!parsed.success) {
     return res.status(400).json({ error: "Invalid body" });
   }
-  const id = extractVideoId(parsed.data.url);
-  if (!id) {
-    return res.status(400).json({ error: "Could not extract YouTube video ID from URL" });
+  const source = resolveSource(parsed.data.url);
+  if (!source) {
+    return res.status(400).json({ error: "Unsupported link — paste a YouTube video or a Bandcamp track URL" });
   }
   try {
-    const info = await extractAudio(id);
+    const info = await extractAudio(source.id, source.url);
     recordHistory({ id: info.id, title: info.title, duration: info.duration });
     res.json({ id: info.id, title: info.title, duration: info.duration });
   } catch (e) {
