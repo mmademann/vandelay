@@ -3,7 +3,8 @@ import { existsSync, statSync, createReadStream, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { resolveSource } from "../lib/source.js";
-import { extractAudio, CACHE_DIR } from "../lib/extract.js";
+import { extractAudio } from "../lib/extract.js";
+import { cachedAudioPath } from "../lib/cachedAudio.js";
 import { recordHistory, readHistory } from "../lib/history.js";
 import { isValidTrackId, isReversibleTrackId } from "../lib/trackId.js";
 import { separateStems, stemsReady, stemMp3Path, transcodeStems, STEMS_DIR, STEM_NAMES, type StemName } from "../lib/stems.js";
@@ -38,13 +39,16 @@ router.post("/stems", async (req, res) => {
     // it after its own id forever — the library showed `7sV_u5Q9REw` instead of a title.
     // A YouTube id can still be asked; an upload or a Bandcamp hash cannot, so for those the
     // id really is all there is.
-    const cached = join(CACHE_DIR, `${id}.wav`);
+    // Either cached format. This used to name `${id}.wav` directly, which would have made
+    // every MP3-cached track look uncached the moment downloads switched format — a
+    // re-download on every stems request, and a hard failure whenever YouTube said no.
+    const cached = cachedAudioPath(id);
     // A row whose title is just the id is a row that already lost this argument, so it counts
     // as no title and the next request heals it.
     const row = readHistory().find((h) => h.id === id);
     const known = row && row.title !== id ? row : undefined;
-    const offline = !!parsed.data.id && existsSync(cached) && (known !== undefined || !isReversibleTrackId(id));
-    const fromCache = { id, title: known?.title ?? id, duration: row?.duration ?? 0, path: cached };
+    const offline = !!parsed.data.id && cached !== null && (known !== undefined || !isReversibleTrackId(id));
+    const fromCache = { id, title: known?.title ?? id, duration: row?.duration ?? 0, path: cached ?? "" };
     const info = offline
       ? fromCache
       // Going to look for a title must not be able to fail the request. The audio is already
@@ -53,8 +57,8 @@ router.post("/stems", async (req, res) => {
       // nothing more. Without this, asking for a better name turned a request that used to
       // succeed into a 500.
       : await extractAudio(id, source?.url).catch((e: unknown) => {
-          if (!existsSync(cached)) throw e;
-          console.warn(`[stems] metadata lookup failed for ${id}, using the cached WAV:`, e instanceof Error ? e.message.split("\n")[0] : e);
+          if (!cached) throw e;
+          console.warn(`[stems] metadata lookup failed for ${id}, using the cached audio:`, e instanceof Error ? e.message.split("\n")[0] : e);
           return fromCache;
         });
 

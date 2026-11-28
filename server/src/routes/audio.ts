@@ -3,7 +3,8 @@ import { existsSync, statSync, createReadStream } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { resolveSource } from "../lib/source.js";
-import { extractAudio, ingestUpload, CACHE_DIR } from "../lib/extract.js";
+import { extractAudio, ingestUpload } from "../lib/extract.js";
+import { cachedAudioPath, contentTypeFor } from "../lib/cachedAudio.js";
 import { readHistory, recordHistory, removeHistory } from "../lib/history.js";
 import { isValidTrackId } from "../lib/trackId.js";
 
@@ -70,13 +71,15 @@ router.get("/audio/:id", (req, res) => {
   if (!isValidTrackId(id)) {
     return res.status(400).json({ error: "Invalid id" });
   }
-  const path = join(CACHE_DIR, `${id}.wav`);
-  if (!existsSync(path)) return res.status(404).json({ error: "Not found" });
+  // Whichever format this track is cached in — see cachedAudio.ts. Range requests and the
+  // Content-Type both follow from the file that actually exists rather than an assumed .wav.
+  const path = cachedAudioPath(id);
+  if (!path) return res.status(404).json({ error: "Not found" });
 
   const stat = statSync(path);
   const range = req.headers.range;
 
-  res.setHeader("Content-Type", "audio/wav");
+  res.setHeader("Content-Type", contentTypeFor(path));
   res.setHeader("Accept-Ranges", "bytes");
   res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
 

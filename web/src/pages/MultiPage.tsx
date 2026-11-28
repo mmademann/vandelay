@@ -2065,7 +2065,7 @@ export function MultiPage() {
   async function handleConjure() {
     const metas = await getAllTrackMeta();
     const slots = buildConjureSlots(stemsLibrary, metas, viabilityMapRef.current);
-    if (!slots) { setSuggestNote("need more separated tracks"); return; }
+    if (!slots) { setSuggestNote("need more separated tracks"); setConjureStage(null); return; }
     // A conjured rack is not the previously loaded session, so drop the label.
     setActiveSessionName(null);
     /**
@@ -2079,6 +2079,7 @@ export function MultiPage() {
      * own; it is really the old session never having ended.
      */
     handleStopAll(false);
+    setConjureStage("finding three stems that fit\u2026");
     /**
      * The previous rack's undo snapshot does not describe this one.
      *
@@ -2557,13 +2558,14 @@ export function MultiPage() {
        * Master speed cannot break a match — it scales every slot by the same ratio — and
        * the effects are rewritten after matching below, so neither ordering is lost.
        */
+      setConjureStage("slowing it down\u2026");
       const SLOWED = [0.58, 0.62, 0.68, 0.72];
       handleMasterSpeedChange(SLOWED[Math.floor(Math.random() * SLOWED.length)]);
       await new Promise((r) => setTimeout(r, 0));
-      if (!stillOurs()) return;
+      if (!stillOurs()) { setConjureStage(null); return; }
       screwTheRack();
       await new Promise((r) => setTimeout(r, 0));
-      if (!stillOurs()) return;
+      if (!stillOurs()) { setConjureStage(null); return; }
 
       /**
        * Now arrange it: regions, anchors, and the match itself.
@@ -2573,6 +2575,7 @@ export function MultiPage() {
        * waiting with nothing to report. A rack that is slowed and screwed but unmatched is a
        * usable rack; one that never returns is not.
        */
+      setConjureStage("choosing loops and matching the rack\u2026");
       let arrangeDone = false;
       const settle = () => { arrangeDone = true; };
       const arrange = (async () => {
@@ -2610,7 +2613,8 @@ export function MultiPage() {
        * "conjure didn't screw anything" — while every individual piece had run correctly.
        * A rack that is slowed and screwed but untransposed beats two writers on one rack.
        */
-      if (!arrangeDone) return;
+      if (!arrangeDone) { setConjureStage(null); return; }
+      setConjureStage("pitching it down\u2026");
       /**
        * The transpose must not be able to cost you the tone.
        *
@@ -2628,6 +2632,7 @@ export function MultiPage() {
       }
 
       // Matching rewrites effects on the slots it touches, so the tone goes on again after.
+      setConjureStage("screwing it\u2026");
       await new Promise((r) => setTimeout(r, 0));
       if (stillOurs()) screwTheRack();
 
@@ -2645,6 +2650,7 @@ export function MultiPage() {
         if (!stillOurs() || staleTempoIdsRef.current.size === 0) break;
         await handleRelockStale();
       }
+      setConjureStage(null);
     })().catch((err) => {
       // An async IIFE drops its own rejection on the floor. Every "Conjure just didn't do
       // anything" report so far has been something in here throwing unseen.
@@ -2738,39 +2744,61 @@ export function MultiPage() {
    * Mostly down, because this is slowed music and a rack pitched up sounds like a mistake.
    */
   async function transposeRack() {
-    const refId = referenceSlotIdRef.current;
-    const entry = entriesRef.current.find((e) => e.slot.id === refId);
-    if (!refId || !entry) return;
+    const loaded = entriesRef.current.filter((e) => !e.loading && e.sourceBuffer);
+    if (loaded.length === 0) return;
 
     const choices = [-5, -4, -4, -3, -3, -2, 2, 3];
-    const pitch = choices[Math.floor(Math.random() * choices.length)];
-    const patch = { pitch, linkPitch: false };
-    multiEngine.updateSlot(refId, patch);
-    setEntries((prev) =>
-      prev.map((e) => {
-        if (e.slot.id !== refId) return e;
-        const s = { ...e.slot, ...patch };
-        const dur = e.buffer?.duration ?? 1;
-        saveSlotSettings(s.id, {
-          speed: s.speed, pitch: s.pitch, linkPitch: s.linkPitch,
-          gain: s.gain, muted: s.muted, soloed: s.soloed, effects: s.effects,
-          loopStartFrac: s.loopStart / dur, loopEndFrac: s.loopEnd / dur,
-          isMatched: e.isMatched, matchedBasePitch: e.matchedBasePitch,
-          bypassMasterSpeed: s.bypassMasterSpeed,
-          pitchInterval: e.pitchInterval,
-          stretch: e.stretch,
-          tempoRelation: e.tempoRelation,
-          phase: s.phase,
-        });
-        return { ...e, slot: s };
-      }),
-    );
-    // Commit before matching: `matchSlotToReference` reads the anchor's pitch off
-    // entriesRef, which is a render behind the write above (invariant 17).
+    const by = choices[Math.floor(Math.random() * choices.length)];
+
+    /**
+     * Shift every slot by the SAME interval, rather than moving the anchor and re-matching.
+     *
+     * Both reach the same rack, but this one does a fraction of the work. Moving only the
+     * anchor forces a second full key match — Essentia on every slot, then a stretch on
+     * every slot — to rediscover intervals that `applySuggestion` had already worked out
+     * and that this does not change. Conjure took minutes to settle almost entirely because
+     * of that, and the long shuffle is what made it look broken while it was working.
+     *
+     * Adding one constant to every pitch is exactly what preserves those intervals: the
+     * distances between slots are untouched, so the rack stays as in tune with itself as
+     * the match left it. It also fixes the case the match could not: a stem with no
+     * detected key is carried along like everything else instead of being left behind at
+     * its old pitch.
+     *
+     * `matchedBasePitch` moves with it, or `computeIsMatched` compares the new pitch to the
+     * old baseline and every MATCHED badge goes out on a rack that is still matched.
+     *
+     * Tempo only afterwards, not the pair: the rate changes (pitch drives it once
+     * unlinked) so the grid has to be rebuilt, but nothing about the KEYS has changed.
+     */
+    for (const e of loaded) {
+      const patch = { pitch: e.slot.pitch + by, linkPitch: false };
+      multiEngine.updateSlot(e.slot.id, patch);
+      setEntries((prev) =>
+        prev.map((x) => {
+          if (x.slot.id !== e.slot.id) return x;
+          const slot = { ...x.slot, ...patch };
+          const base = (x.matchedBasePitch ?? 0) + by;
+          const dur = x.buffer?.duration ?? 1;
+          saveSlotSettings(slot.id, {
+            speed: slot.speed, pitch: slot.pitch, linkPitch: slot.linkPitch,
+            gain: slot.gain, muted: slot.muted, soloed: slot.soloed, effects: slot.effects,
+            loopStartFrac: slot.loopStart / dur, loopEndFrac: slot.loopEnd / dur,
+            isMatched: x.isMatched ?? false, matchedBasePitch: base,
+            bypassMasterSpeed: slot.bypassMasterSpeed,
+            pitchInterval: x.pitchInterval,
+            stretch: x.stretch,
+            tempoRelation: x.tempoRelation,
+            phase: slot.phase,
+          });
+          return { ...x, slot, matchedBasePitch: base };
+        }),
+      );
+    }
+    // Commit before the tempo pass: it derives the anchor's heard BPM from the rate the
+    // writes above just changed, and entriesRef is a render behind them (invariant 17).
     await new Promise((r) => setTimeout(r, 0));
-    // Keys then tempos — unlinking pitch changes the heard tempo, so the grid has to be
-    // rebuilt on top of the new rate, not before it.
-    await handleLockAll();
+    await handleTempoMatchAll();
   }
 
   function screwTheRack() {
@@ -2930,6 +2958,17 @@ export function MultiPage() {
     setSuggestIndex(null);
   }
 
+  /**
+   * What Conjure is doing right now, or null when it is not running.
+   *
+   * It drives a cover over the rack. Conjure writes the rack in several passes — tone,
+   * then loops and anchors, then the transpose, then tone again — and each pass commits to
+   * React, so the knobs visibly jump three or four times before it settles. Every report of
+   * "conjure is broken" in this session turned out to be a screenshot of that, taken
+   * mid-pass. Covering it is more honest than making it faster: it genuinely is not ready.
+   */
+  const [conjureStage, setConjureStage] = useState<string | null>(null);
+
   const [backfillNote, setBackfillNote] = useState<string | null>(null);
   const backfillRunningRef = useRef(false);
   const backfillStopRef = useRef(false);
@@ -2948,8 +2987,16 @@ export function MultiPage() {
       setBackfillNote("stopping\u2026");
       return;
     }
-    const lib = libraryRef.current.length > 0 ? libraryRef.current : stemsLibrary;
-    if (lib.length === 0) { setBackfillNote("library is empty"); return; }
+    /**
+     * The SEPARATED library, not every track ever downloaded.
+     *
+     * `libraryRef` is the whole history — tracks that were never put through demucs have no
+     * stems to fetch, so each one failed four times and the sweep finished claiming 172
+     * files were unreadable when nothing was wrong with any of them. `stemsLibrary` is the
+     * list of ids that actually have a stems folder, which is the only thing this can read.
+     */
+    const lib = stemsLibrary;
+    if (lib.length === 0) { setBackfillNote("no separated tracks yet"); return; }
     backfillRunningRef.current = true;
     backfillStopRef.current = false;
     try {
@@ -3356,6 +3403,22 @@ export function MultiPage() {
   return (
     <>
       {portalTarget && createPortal(topBar, portalTarget)}
+
+      {/* Conjure writes the rack in four passes and every one of them commits to React, so
+          the knobs jump repeatedly before it settles. Cover it: the rack underneath is a
+          half-finished thought and reading it mid-pass is what produced every "conjure is
+          broken" report here. `pointer-events-auto` is deliberate — it swallows clicks, so
+          a knob cannot be turned into a pass that is about to overwrite it. */}
+      {conjureStage && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-background/88 backdrop-blur-[2px]">
+          <div className="flex flex-col items-center gap-3">
+            <span className="text-2xl text-accent animate-pulse">\u2726</span>
+            <span className="text-xs font-semibold uppercase tracking-[0.2em] text-foreground/70">Conjuring</span>
+            <span className="text-[11px] text-foreground/48">{conjureStage}</span>
+          </div>
+        </div>
+      )}
+
       <div className="grid min-h-0 flex-1 auto-rows-min grid-cols-1 sm:grid-cols-2 gap-3 overflow-y-auto content-start">
         {entries.length === 0 && !showPicker && (
           <div className="col-span-2 flex items-center justify-center py-24">

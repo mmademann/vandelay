@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 // @ts-ignore — ffmpeg-static has no types
 import ffmpegPath from "ffmpeg-static";
-import { CACHE_DIR } from "./extract.js";
+import { CACHE_DIR, audioDurationSec, cachedAudioPath } from "./cachedAudio.js";
 import { readHistory } from "./history.js";
 import { isValidTrackId } from "./trackId.js";
 
@@ -185,17 +185,17 @@ export function cleanupStems(): void {
 
 const inFlight = new Map<string, Promise<void>>();
 
-export function separateStems(id: string): Promise<void> {
+export async function separateStems(id: string): Promise<void> {
   // Already playable, or already split and only waiting on the transcode — demucs is the
   // expensive half, so neither state is worth paying for again.
-  if (stemsReady(id) || stemWavsPresent(id)) return Promise.resolve();
+  if (stemsReady(id) || stemWavsPresent(id)) return;
 
   // Return existing promise if already running — prevents double-spawning on refresh
   const existing = inFlight.get(id);
   if (existing) return existing;
 
-  const wavPath = join(CACHE_DIR, `${id}.wav`);
-  if (!existsSync(wavPath)) throw new Error(`Source WAV not found for ${id}`);
+  const sourcePath = cachedAudioPath(id);
+  if (!sourcePath) throw new Error(`Source audio not found for ${id}`);
 
   /**
    * Scale the cap with the track rather than fixing it in wall-clock minutes.
@@ -206,17 +206,20 @@ export function separateStems(id: string): Promise<void> {
    * times the audio's own length leaves room for a second job alongside it, and the floor
    * keeps short tracks on the old budget.
    *
-   * Duration from the file size: the cache format is fixed 44.1k stereo 16-bit, so the
-   * arithmetic is exact bar the header, and ffmpeg-static ships no ffprobe to ask.
+   * Duration is MEASURED, not inferred from the file size. It used to divide the byte
+   * count by the WAV bitrate, which silently became nonsense the moment the cache started
+   * holding MP3s: a 320k file is about a ninth the size, so every track read as a ninth of
+   * its length, every timeout collapsed to the ten-minute floor, and demucs would be killed
+   * mid-separation on exactly the long tracks that need the headroom.
    */
-  const audioSeconds = Math.max(0, (statSync(wavPath).size - 44) / (44100 * 2 * 2));
+  const audioSeconds = await audioDurationSec(sourcePath);
   const TIMEOUT_MS = Math.max(10 * 60 * 1000, Math.round(audioSeconds * 3) * 1000);
 
   const promise = new Promise<void>((resolve, reject) => {
     const proc = spawn(getDemucsPath(), [
       "-n", "htdemucs",
       "-o", STEMS_DIR,
-      wavPath,
+      sourcePath,
     ], { env: { ...process.env, TORCHAUDIO_BACKEND: "soundfile" }, detached: true });
 
     // detach so demucs survives server restarts (tsx watch)

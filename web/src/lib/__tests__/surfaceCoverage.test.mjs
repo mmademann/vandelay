@@ -44,6 +44,7 @@ const trackId = readServer("lib/trackId.ts");
 const extract = readServer("lib/extract.ts");
 const source = readServer("lib/source.ts");
 const stemsLib = readServer("lib/stems.ts");
+const cachedAudio = readServer("lib/cachedAudio.ts");
 const transport = read("components/multi/MultiTransport.tsx");
 
 /** Body of a balanced call, e.g. every `saveSlotSettings(...)`. */
@@ -825,12 +826,16 @@ section("12k. silent effect branches leave the render graph");
 
 section("12l. an uploaded file is a track like any other");
 {
-  // Demucs reads from disk, so an upload has to become a cached WAV with an id before any of
-  // the existing machinery — separation, the library, sessions, /api/audio — can touch it.
-  ok("uploads are transcoded to the same WAV the YouTube path produces",
-     /audioFrequency\(44100\)[\s\S]{0,200}audioChannels\(2\)[\s\S]{0,200}audioCodec\("pcm_s16le"\)/.test(
+  // Demucs reads from disk, so an upload has to become a cached file with an id before any
+  // of the existing machinery — separation, the library, sessions, /api/audio — can touch it.
+  ok("uploads are transcoded to the same thing the YouTube path produces",
+     /audioFrequency\(44100\)[\s\S]{0,200}audioChannels\(2\)[\s\S]{0,200}audioCodec\("libmp3lame"\)/.test(
        (extract.match(/export async function ingestUpload[\s\S]*?\n\}/) ?? [""])[0]),
      "anything else is a second on-disk format the whole pipeline has to learn");
+  ok("an upload already cached as a WAV is still recognised",
+     /const already = cachedAudioPath\(id\);/.test(
+       (extract.match(/export async function ingestUpload[\s\S]*?\n\}/) ?? [""])[0]),
+     "re-uploading a file cached before the format switch must reuse it, not re-encode and re-separate it");
   ok("the id is content-derived, so re-uploading reuses the existing stems",
      /createHash\("sha1"\)\.update\(bytes\)/.test(extract),
      "a random id would re-separate the same file every time");
@@ -846,7 +851,7 @@ section("12l. an uploaded file is a track like any other");
      "these ids are interpolated into filesystem paths");
   ok("separation accepts an id for audio already on disk",
      /const id = parsed\.data\.id \?\? source\?\.id \?\? null/.test(stemsRoute)
-       && /parsed\.data\.id && existsSync\(cached\)/.test(stemsRoute),
+       && /parsed\.data\.id && cached !== null/.test(stemsRoute),
      "an upload has no source page, so sending yt-dlp after its id fails");
   ok("the picker drives both entry points through one poll",
      /async function separateAndWait\(/.test(picker)
@@ -911,11 +916,28 @@ section("12r. Conjure decides, it does not shuffle");
      !/return \(\) => \{ cancelled = true; \};/.test(conjure)
        && /const stillOurs = \(\) =>/.test(multiPage),
      "the effect watches `entries` and the setup calls setEntries on its first step, so an effect-cleanup cancel token aborted the run that triggered it — regions, anchors and matching all skipped");
-  ok("the anchor is transposed, and unlinked so the transpose is audible",
+  ok("the rack is transposed, and unlinked so the transpose is audible",
      /async function transposeRack\(\)/.test(multiPage)
-       && /const patch = \{ pitch, linkPitch: false \};/.test(multiPage)
+       && /const patch = \{ pitch: e\.slot\.pitch \+ by, linkPitch: false \};/.test(multiPage)
        && /await transposeRack\(\);/.test(multiPage),
      "slotPlaybackRate ignores pitch while linkPitch is true, so the key anchor played the record untouched and every matched slave showed a semitone offset it could not sound");
+  // One constant onto every pitch, NOT a move on the anchor plus a re-match. The intervals
+  // are what the match already decided and the transpose does not change them, so
+  // rediscovering them costs Essentia and a stretch per slot for an identical rack — the
+  // whole reason Conjure took minutes to settle.
+  ok("transposing does not re-run the key match",
+     !/async function transposeRack\(\)[\s\S]*?await handleLockAll\(\);[\s\S]*?\n  \}/.test(multiPage)
+       && /await handleTempoMatchAll\(\);\n  \}/.test(multiPage),
+     "a uniform shift preserves every interval, so only the GRID needs rebuilding");
+  ok("matchedBasePitch moves with the transpose",
+     /const base = \(x\.matchedBasePitch \?\? 0\) \+ by;/.test(multiPage),
+     "computeIsMatched compares pitch against that baseline, so leaving it put drops the MATCHED badge off a rack that is still matched");
+  // Four passes, each committing to React, so the rack visibly rewrites itself several
+  // times. Every "conjure is broken" report in this area was a screenshot taken mid-pass.
+  ok("the rack is covered while Conjure is still writing it",
+     /const \[conjureStage, setConjureStage\] = useState<string \| null>\(null\);/.test(multiPage)
+       && /\{conjureStage && \(/.test(multiPage),
+     "a half-written rack on screen reads as a broken feature");
   ok("no key anchor is pre-pinned",
      !/pendingReferenceIdRef\.current = uuids/.test(multiPage),
      "Suggest chooses both anchors; seeding one only constrains the ranking about to run");
@@ -1009,15 +1031,34 @@ section("12o. an interrupted separation heals instead of keeping its own id as a
      "every track was stored twice — 12GB of WAVs against 1.4GB of mp3s — and the big copy is never served");
   ok("a folder waiting on its transcode is not mistaken for wreckage",
      /const isPartial = !stemsReady\(id\) && !stemWavsPresent\(id\)/.test(stemsLib)
-       && /if \(stemsReady\(id\) \|\| stemWavsPresent\(id\)\) return Promise\.resolve\(\)/.test(stemsLib),
+       && /if \(stemsReady\(id\) \|\| stemWavsPresent\(id\)\) return;/.test(stemsLib),
      "a restart lands in the window between demucs finishing and the transcode starting");
   ok("an unreadable session file stops the orphan sweep instead of widening it",
      /console\.warn\("\[stems\] could not read multi-state\.json; skipping orphan cleanup:/.test(stemsLib),
      "deleting stems because a file would not parse is the exact failure this exists to stop");
-  ok("a failed title lookup falls back to the cached WAV instead of failing the request",
+  ok("a failed title lookup falls back to the cached audio instead of failing the request",
      /await extractAudio\(id, source\?\.url\)\.catch\(/.test(stemsRoute)
-       && /if \(!existsSync\(cached\)\) throw e;/.test(stemsRoute),
+       && /if \(!cached\) throw e;/.test(stemsRoute),
      "demucs needs only the audio, so a yt-dlp that cannot reach YouTube should cost a title, not the separation");
+
+  /**
+   * The source cache holds BOTH formats, forever.
+   *
+   * It was 6.3GB of PCM — more than every separated stem put together — and `${id}.wav` was
+   * spelled out at four call sites, so switching format meant finding all four. One resolver
+   * instead, MP3 first then WAV, which is also what lets a conversion run halfway, stop, and
+   * leave a working app.
+   */
+  ok("every cache read goes through one resolver",
+     /export function cachedAudioPath/.test(cachedAudio)
+       && !/join\(CACHE_DIR, `\$\{id\}\.wav`\)/.test(stemsLib + stemsRoute + audioRoute + extract),
+     "a hardcoded .wav anywhere means a track cached as mp3 reads as missing — a re-download, or a 404 on audio that is right there");
+  ok("the audio route serves whatever format it found",
+     /contentTypeFor\(path\)/.test(audioRoute),
+     "serving an mp3 as audio/wav is a decode error in the browser, not a warning");
+  ok("the demucs timeout measures the audio instead of dividing the byte count",
+     /const audioSeconds = await audioDurationSec\(sourcePath\)/.test(stemsLib),
+     "WAV-bitrate arithmetic on a 320k mp3 reads a ninth of the real length, collapsing every timeout to the floor and killing demucs mid-separation on exactly the long tracks that need headroom");
 }
 
 section("12m. the sweep filter reaches live AND export");

@@ -1,16 +1,17 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import ffmpegPath from "ffmpeg-static";
+import { CACHE_DIR, audioDurationSec, cacheTargetPath, cachedAudioPath } from "./cachedAudio.js";
 import ffmpeg from "fluent-ffmpeg";
 
 if (ffmpegPath) ffmpeg.setFfmpegPath(ffmpegPath);
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-export const CACHE_DIR = join(__dirname, "..", "..", "cache");
-if (!existsSync(CACHE_DIR)) mkdirSync(CACHE_DIR, { recursive: true });
+// Re-exported so the routes that import it from here keep working; it is defined in
+// cachedAudio.ts, which owns everything about where cached audio lives and what shape it
+// is in.
+export { CACHE_DIR } from "./cachedAudio.js";
 
 const MAX_DURATION_SECONDS = 30 * 60;
 
@@ -29,7 +30,6 @@ export interface TrackInfo {
  * the caller has to hand the URL over — see `resolveSource`.
  */
 export async function extractAudio(trackId: string, sourceUrl?: string): Promise<TrackInfo> {
-  const wavPath = join(CACHE_DIR, `${trackId}.wav`);
   const url = sourceUrl ?? `https://www.youtube.com/watch?v=${trackId}`;
 
   const meta = await fetchMetadata(url);
@@ -37,12 +37,16 @@ export async function extractAudio(trackId: string, sourceUrl?: string): Promise
     throw new Error(`Track too long (${meta.duration}s). Max ${MAX_DURATION_SECONDS}s.`);
   }
 
-  if (existsSync(wavPath) && statSync(wavPath).size > 0) {
-    return { id: trackId, title: meta.title, duration: meta.duration, path: wavPath };
+  // Either format counts as cached, so an existing WAV is never re-downloaded just because
+  // new downloads are MP3 now.
+  const already = cachedAudioPath(trackId);
+  if (already) {
+    return { id: trackId, title: meta.title, duration: meta.duration, path: already };
   }
 
-  await downloadAndTranscode(url, wavPath);
-  return { id: trackId, title: meta.title, duration: meta.duration, path: wavPath };
+  const outPath = cacheTargetPath(trackId);
+  await downloadAndTranscode(url, outPath);
+  return { id: trackId, title: meta.title, duration: meta.duration, path: outPath };
 }
 
 interface YtDlpMeta {
@@ -104,11 +108,11 @@ function fetchMetadata(url: string): Promise<YtDlpMeta> {
  */
 
 /**
- * Transcode an uploaded file into the same WAV the YouTube path produces.
+ * Transcode an uploaded file into the same thing the download path produces.
  *
- * Everything downstream — demucs, /api/audio, the browser decode — assumes 44.1k stereo
- * 16-bit PCM on disk at `cache/<id>.wav`. Uploads have to land in exactly that shape or they
- * are a second format the whole pipeline has to learn.
+ * Everything downstream — demucs, /api/audio, the browser decode — reads the cache through
+ * `cachedAudioPath`, so an upload only has to land in one of the formats that resolver
+ * knows. It writes the current one, MP3, for the same reasons downloads do.
  */
 export async function ingestUpload(bytes: Buffer, filename: string): Promise<TrackInfo> {
   // Stable id from the content, so re-uploading the same file reuses its cache and its stems
@@ -116,13 +120,15 @@ export async function ingestUpload(bytes: Buffer, filename: string): Promise<Tra
   // from an 11-character YouTube id at a glance.
   const hash = createHash("sha1").update(bytes).digest("hex").slice(0, 12);
   const id = `up-${hash}`;
-  const wavPath = join(CACHE_DIR, `${id}.wav`);
   const title = filename.replace(/\.[^.]+$/, "").trim() || id;
 
-  if (existsSync(wavPath) && statSync(wavPath).size > 0) {
-    return { id, title, duration: wavDurationSec(wavPath), path: wavPath };
+  // An upload cached as a WAV from before the switch still counts — it is the same audio.
+  const already = cachedAudioPath(id);
+  if (already) {
+    return { id, title, duration: await audioDurationSec(already), path: already };
   }
 
+  const outPath = cacheTargetPath(id);
   const tmpPath = join(CACHE_DIR, `${id}.upload`);
   writeFileSync(tmpPath, bytes);
   try {
@@ -130,25 +136,26 @@ export async function ingestUpload(bytes: Buffer, filename: string): Promise<Tra
       ffmpeg(tmpPath)
         .audioFrequency(44100)
         .audioChannels(2)
-        .audioCodec("pcm_s16le")
-        .format("wav")
+        .audioCodec("libmp3lame")
+        .audioBitrate(320)
+        .format("mp3")
         .on("error", (e) => {
-          try { if (existsSync(wavPath)) unlinkSync(wavPath); } catch { /* best effort */ }
+          try { if (existsSync(outPath)) unlinkSync(outPath); } catch { /* best effort */ }
           reject(new Error(`ffmpeg: ${e.message}`));
         })
         .on("end", () => resolve())
-        .save(wavPath);
+        .save(outPath);
     });
   } finally {
     try { unlinkSync(tmpPath); } catch { /* best effort */ }
   }
 
-  const duration = wavDurationSec(wavPath);
+  const duration = await audioDurationSec(outPath);
   if (duration > MAX_DURATION_SECONDS) {
-    try { unlinkSync(wavPath); } catch { /* best effort */ }
+    try { unlinkSync(outPath); } catch { /* best effort */ }
     throw new Error(`Audio too long (${Math.round(duration)}s). Max ${MAX_DURATION_SECONDS}s.`);
   }
-  return { id, title, duration, path: wavPath };
+  return { id, title, duration, path: outPath };
 }
 
 /**
@@ -205,8 +212,11 @@ function attemptDownload(url: string, outPath: string): Promise<void> {
     ffmpeg(ytdlp.stdout)
       .audioFrequency(44100)
       .audioChannels(2)
-      .audioCodec("pcm_s16le")
-      .format("wav")
+      // 320k CBR rather than PCM. See cachedAudio.ts for why the quality argument does not
+      // bite here; the saving is roughly nine to one across the whole cache.
+      .audioCodec("libmp3lame")
+      .audioBitrate(320)
+      .format("mp3")
       .on("error", (e) => {
         // ffmpeg may have written a truncated file before dying — drop it so a retry starts clean.
         try { if (existsSync(outPath)) unlinkSync(outPath); } catch { /* best effort */ }
