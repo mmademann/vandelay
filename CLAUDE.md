@@ -128,7 +128,7 @@ collision made a grep in this area ambiguous. `sanitizeEffects` still reads the 
   11-semitone drop to reach a note one semitone up is nearly an octave of artefacts, and
   with `linkPitch` on it drags speed with it. `computeIsMatched` compares modulo 12, so the
   badge is unaffected.
-- **Auto-match on load**: if a reference slot is pinned, incoming slot gets `speed` + `linkPitch` copied from reference, and `pitch` offset by `refSem - tgtSem`. If either side has no detected key, speed/linkPitch are still copied but pitch stays 0.
+- **Auto-match on load**: if a reference slot is pinned, incoming slot gets `speed` + `linkPitch` copied from reference, and `pitch` offset by `refSem - tgtSem`. If either side has no detected key, speed/linkPitch are still copied and the slot takes the **anchor's own pitch** — not 0. Zero was only ever right because the anchor was always at 0 too; once Conjure can transpose the anchor, 0 means "several semitones away from the rest of the rack", and a drum stem never detects a key, so it is the likeliest slot to land there.
 - **`computeIsMatched`**: slot is considered matched if speed matches reference and pitch is within any octave multiple (multiples of 12) of the auto-match target. This keeps the MATCHED badge visible after octave shifts.
 - **Anchor persistence**: reference slot saved to localStorage (`loadAnchorKey`/`saveAnchorKey`). Restored synchronously at the top of the URL reconciler effect (before any `await`) so all async slot loads see it. Named sessions restore reference via `pendingReferenceIdRef` instead.
 

@@ -184,6 +184,9 @@ interface Props {
   suggestIndex: number | null;
   /** Undefined until a suggestion has been applied — there is nothing to undo before that. */
   onUndoSuggest?: () => void;
+  /** One-off sweep that measures every stem in the library, not just the loaded ones. */
+  onBackfill?: () => void;
+  backfillNote?: string | null;
   suggestNote: string | null;
   suggestKeepLoops: boolean;
   onToggleKeepLoops: () => void;
@@ -227,7 +230,7 @@ function buildExportFilename(activeSessionName: string | null, slotTitles: strin
   return `${unique.slice(0, 2).join(" × ")} +${unique.length - 2}`;
 }
 
-export function MultiTransport({ masterSettings, slotCount, referenceSlotId, activeSessionName, slotTitles, getSlotsAndBuffers, onStopAll, onPlayAll, onRewindAll, onThrowSettingsChange, chopSettings, onChopSettingsChange, synthPanel, onToggleSynthPanel, onMasterSpeedChange, throwPresets, onSaveThrowPreset, onDeleteThrowPreset, onApplyThrowPreset, isPlaying, onMatchAll, onTempoMatchAll, onLockAll, onComputeSuggestions, onPickSuggestion, suggestions, suggestIndex, onUndoSuggest, suggestNote, suggestKeepLoops, onToggleKeepLoops, versions, onSaveVersion, onRestoreVersion, onDeleteVersion, slotsLoading, staleTempoCount, matchStatus, onRelockStale, autoRelock, onToggleAutoRelock, tempoAnchorId, onRandomSession, randomDisabled }: Props) {
+export function MultiTransport({ masterSettings, slotCount, referenceSlotId, activeSessionName, slotTitles, getSlotsAndBuffers, onStopAll, onPlayAll, onRewindAll, onThrowSettingsChange, chopSettings, onChopSettingsChange, synthPanel, onToggleSynthPanel, onMasterSpeedChange, throwPresets, onSaveThrowPreset, onDeleteThrowPreset, onApplyThrowPreset, isPlaying, onMatchAll, onTempoMatchAll, onLockAll, onComputeSuggestions, onPickSuggestion, suggestions, suggestIndex, onUndoSuggest, onBackfill, backfillNote, suggestNote, suggestKeepLoops, onToggleKeepLoops, versions, onSaveVersion, onRestoreVersion, onDeleteVersion, slotsLoading, staleTempoCount, matchStatus, onRelockStale, autoRelock, onToggleAutoRelock, tempoAnchorId, onRandomSession, randomDisabled }: Props) {
   const [loopCount, setLoopCount] = useState(1);
   const [recording, setRecording] = useState(false);
   const [recElapsed, setRecElapsed] = useState(0);
@@ -1110,6 +1113,21 @@ export function MultiTransport({ masterSettings, slotCount, referenceSlotId, act
                     )}
                   </form>
                 </div>
+
+                {/* The ranking is only as good as what has been measured, and most of a
+                    library has never been loaded — so this belongs beside the thing it
+                    improves rather than buried in a settings page. Safe to press twice:
+                    it skips every stem already measured. */}
+                {onBackfill && (
+                  <button
+                    type="button"
+                    onClick={onBackfill}
+                    title="Measure the key and tempo of every stem in the library, once. Stems already measured are skipped. Runs in the background — you can keep working."
+                    className="rounded border border-border/55 px-2 py-1.5 text-left text-[10px] font-semibold uppercase tracking-wide text-foreground/60 transition hover:border-accent/40 hover:text-foreground"
+                  >
+                    {backfillNote ?? "\u2317 Analyse whole library"}
+                  </button>
+                )}
 
                 {onUndoSuggest && (
                   <button

@@ -214,8 +214,14 @@ await attempt("muteFade", async () => {
 });
 
 await attempt("matchTempos", async () => {
+  // Match All / Match Keys / Match Tempos live inside the ⚓ Match dropdown now — three loose
+  // buttons in the bar was the thing that consolidation removed. Clicking straight for the
+  // inner button times out on a panel that was never opened, which is what this step was
+  // doing: a test failure that described the UI as it used to be.
+  await page.getByRole("button", { name: /^⚓ Match$/ }).first().click({ timeout: 10000 });
   await page.getByRole("button", { name: /Match Tempos/i }).first().click({ timeout: 10000 });
   await page.waitForTimeout(9000);   // stretch is synchronous and slow — one buffer per slot
+  await page.keyboard.press("Escape"); // leave the panel closed for the steps below
 });
 await shot("04-matched");
 
@@ -349,14 +355,34 @@ await attempt("conjure", async () => {
   // It navigates, decodes three stems, then runs the Suggest ranking over them.
   await page.waitForFunction(() => document.querySelectorAll("canvas").length >= 3, null, { timeout: 180000 });
   await page.waitForTimeout(8000);
-  // Transposing the rack is the LAST thing Conjure does, and it costs a second match pass —
-  // a stretch per slot. Wait for the pitch to land rather than guessing a sleep; the
-  // explicit check further down is what reports it if it never does.
+  /**
+   * Wait for the TONE to stop being uniform, not for the pitch to appear.
+   *
+   * Waiting on the pitch read the rack mid-setup and reported a bug that was not there:
+   * the transpose writes its pitch and THEN runs a full re-match, tens of seconds of
+   * tempo detection and stretching, with the final per-slot tone pass after that. The
+   * pitch is therefore the first thing to land, not the last. Three identical reverb
+   * values are a ranking's signature; three different ones mean the screw has run, which
+   * is the actual end of Conjure.
+   */
+  const reverbs = () =>
+    page.evaluate(() => [...document.body.innerText.matchAll(/Reverb\s*(\d+)%/gi)].map((m) => m[1]).join(","));
+  // The pitch is the FIRST thing the transpose writes, and a full re-match plus the final
+  // per-slot tone pass come after it — so waiting on the pitch read the rack mid-setup and
+  // reported a bug that was not there. Waiting on the tone merely being non-uniform is no
+  // better: the opening screw already made it so, before the ranking had even run.
+  // So: wait for the pitch, remember the tone at that moment, then wait for it to CHANGE.
+  // That change is the last thing Conjure does and nothing else produces it.
   await page.waitForFunction(
     () => /Pitch\s*[+-]?[1-9]\d*st/i.test(document.body.innerText),
-    null, { timeout: 120000 },
+    null, { timeout: 180000 },
   ).catch(() => {});
-  await page.waitForTimeout(3000);
+  const toneAtPitch = await reverbs();
+  await page.waitForFunction(
+    (before) => [...document.body.innerText.matchAll(/Reverb\s*(\d+)%/gi)].map((m) => m[1]).join(",") !== before,
+    toneAtPitch, { timeout: 180000 },
+  ).catch(() => {});
+  await page.waitForTimeout(2000);
   step.conjureSlots = await page.locator("canvas").count();
   if (step.conjureSlots < 3) throw new Error(`expected 3 slots, got ${step.conjureSlots}`);
   const body = await page.locator("body").innerText();
@@ -374,8 +400,11 @@ await attempt("conjure", async () => {
   step.conjureMasterSpeed = speed ? speed[1] : "(none)";
   step.conjureReverbs = [...body.matchAll(/Reverb\s*(\d+)%/gi)].map((m) => Number(m[1]));
   step.conjureDelays = [...body.matchAll(/Delay\s*(\d+)%/gi)].map((m) => Number(m[1]));
-  // A loop still the length of its own track means no region was ever chosen.
-  const durations = [...body.matchAll(/(\d+:\d{2})\s*\/\s*(\d+:\d{2})/g)].map((m) => m[1]);
+  // The readout is `playhead / loop length` (SlotStrip), NOT `duration / loop` — comparing
+  // the two halves against each other, as this first did, compares a position with a length
+  // and means nothing. The track's own duration is never printed, so bound the loop instead:
+  // `bestLoop` answers "no tempo" by returning the whole file, and that lands in the tens of
+  // minutes on this library. No chosen region is three minutes long.
   const secs = (t) => Number(t.split(":")[0]) * 60 + Number(t.split(":")[1]);
   step.conjurePitches = [...body.matchAll(/Pitch\s*([+-]?\d+)st/gi)].map((m) => Number(m[1]));
   if (speed && speed[1] === "1.00") throw new Error("master speed left at 1.00x");
@@ -385,8 +414,9 @@ await attempt("conjure", async () => {
   // writer got there last — which is what an overrunning arrange used to do.
   if (step.conjureReverbs.length > 1 && new Set(step.conjureReverbs).size === 1)
     throw new Error(`every slot got the same tone (${step.conjureReverbs[0]}%) — the final screw was overwritten`);
-  if (durations.length && step.conjureLoopSpans.every((s, i) => secs(s) >= secs(durations[i]) - 1))
-    throw new Error("no loop region chosen — every slot still spans its whole track");
+  const whole = step.conjureLoopSpans.filter((s) => secs(s) > 180);
+  if (whole.length > 0)
+    throw new Error(`no loop region chosen — ${whole.join(", ")} is the whole track, not a region`);
   // The key anchor used to come out at Pitch 0, playing exactly as the record does.
   if (step.conjurePitches.length && step.conjurePitches.every((p) => p === 0))
     throw new Error("nothing transposed — the rack is still in its original key");

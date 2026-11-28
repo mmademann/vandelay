@@ -54,6 +54,7 @@ import { analyzeAudio, analyzeRegion, rootSemitone, preloadEssentia } from "../l
 import { stretchBuffer } from "../audio/stretchBuffer";
 import { estimateBpm, quantizeToGrid, autoTempoRelation, stretchForRelation, isGridSafeRelation, lockingDelays, snapDelayToTempo } from "../lib/loopSnap";
 import { computeAutoGain, computeStemViability } from "../lib/autoGain";
+import { backfillLibraryAnalysis } from "../lib/analyzeLibrary";
 import { buildConjureSlots } from "../lib/conjureSlots";
 import { SlotStrip } from "../components/multi/SlotStrip";
 import { SlotPicker } from "../components/multi/SlotPicker";
@@ -1312,7 +1313,19 @@ export function MultiPage() {
 
     const speed = refEntry.slot.speed;
     const linkPitch = refEntry.slot.linkPitch;
-    let pitch = 0;
+    /**
+     * With no key to go on, follow the anchor rather than sitting at zero.
+     *
+     * Zero used to be the answer here, and it was only ever right because the anchor was
+     * always at zero too — the two agreed by accident. Once the anchor can be transposed,
+     * zero means "four semitones away from everything else", and a drum stem has no key by
+     * nature, so it is the single most likely slot to land there. Copying the anchor's
+     * pitch moves the whole rack together, which is the honest reading of "no key": no
+     * interval to correct, so don't invent one.
+     *
+     * Harmless when `linkPitch` is on, since the rate ignores pitch entirely then.
+     */
+    let pitch = refEntry.slot.pitch;
 
     const refKey = refEntry.detectedKey;
     const tgtKey = targetEntry.detectedKey;
@@ -2055,6 +2068,29 @@ export function MultiPage() {
     if (!slots) { setSuggestNote("need more separated tracks"); return; }
     // A conjured rack is not the previously loaded session, so drop the label.
     setActiveSessionName(null);
+    /**
+     * Hand back a stopped rack, always.
+     *
+     * Nothing in Conjure calls play — but `addSlot` auto-joins a slot to a session that is
+     * already running, which is right when you add one by hand and wrong here, because
+     * Conjure replaces the whole rack. Press it over a playing rack (a second Conjure, say)
+     * and the incoming stems started themselves one by one, mid-setup, while the match and
+     * the effects were still being written. It reads as Conjure starting playback on its
+     * own; it is really the old session never having ended.
+     */
+    handleStopAll(false);
+    /**
+     * The previous rack's undo snapshot does not describe this one.
+     *
+     * `handlePickSuggestion` only snapshots when the slot is empty, so a leftover snapshot
+     * from the last Conjure meant the new rack was never captured — and pressing Undo then
+     * wrote slots by ids that no longer exist (restoring nothing) while still clearing both
+     * anchors of the rack actually on screen.
+     */
+    suggestUndoRef.current = null;
+    suggestionsRef.current = [];
+    setSuggestions([]);
+    setSuggestIndex(null);
     const ids = slots.map(() => crypto.randomUUID());
     const param = slots.map((s, i) => `${ids[i]}:${s.trackId}:${s.stemName}`).join(",");
     pendingConjureRef.current = ids;
@@ -2438,7 +2474,13 @@ export function MultiPage() {
         id: e.slot.id,
         sourceBuffer: e.sourceBuffer,
         detectedKey: e.detectedKey ?? detected.get(e.slot.id)?.key,
-        detectedBpm: e.detectedBpm ?? detected.get(e.slot.id)?.bpm,
+        // Onset autocorrelation as the last resort, the same fallback stale detection and
+        // the no-ranking path already use. Without it a stem Essentia cannot read has no
+        // tempo at all, and `bestLoop` answers "no tempo" by handing back the WHOLE TRACK —
+        // which is how a conjured rack ended up with a 25-minute "loop" on one slot and
+        // nothing selected in its waveform. A rough tempo picks a real region; none picks
+        // the whole file.
+        detectedBpm: e.detectedBpm ?? detected.get(e.slot.id)?.bpm ?? sourceBpm(e.sourceBuffer!),
         loopStart: e.slot.loopStart / (e.stretch || 1),
         loopEnd: e.slot.loopEnd / (e.stretch || 1),
         stemName: e.slot.stemName,
@@ -2469,7 +2511,20 @@ export function MultiPage() {
     // already on screen, or this one half-loaded.
     if (entries.length !== want.length) return;
     if (!want.every((id) => entries.some((e) => e.slot.id === id))) return;
-    if (entries.some((e) => e.loading || !e.sourceBuffer)) return;
+    if (entries.some((e) => e.loading)) return;
+    /**
+     * A stem that failed to load is settled, not pending.
+     *
+     * The guard used to be `loading || !sourceBuffer`, and a failed decode leaves an entry
+     * with `loading: false` and no buffer — so the condition stayed true forever, the setup
+     * never ran, the flag was never cleared, and Conjure appeared to do nothing at all with
+     * nothing on screen to say why. One dead stem out of three was enough.
+     */
+    if (entries.some((e) => !e.sourceBuffer)) {
+      pendingConjureRef.current = null;
+      setSuggestNote("a stem failed to load — press Conjure again");
+      return;
+    }
     pendingConjureRef.current = null;
 
     /**
@@ -2556,13 +2611,46 @@ export function MultiPage() {
        * A rack that is slowed and screwed but untransposed beats two writers on one rack.
        */
       if (!arrangeDone) return;
-      await transposeRack();
-      if (!stillOurs()) return;
+      /**
+       * The transpose must not be able to cost you the tone.
+       *
+       * It ends in a full re-match — tempo detection and a SoundTouch stretch per slot —
+       * and any of that can throw on an awkward ratio. Unguarded, the throw took the rest
+       * of this function with it, so the rack kept Suggest's conservative tone and looked
+       * exactly like "Conjure didn't screw anything": every slot identical, which is a
+       * ranking's signature and never a per-slot roll's. Silent, too, because an async IIFE
+       * swallows its own rejection.
+       */
+      try {
+        await transposeRack();
+      } catch (err) {
+        console.error("[conjure] transpose/re-match failed:", err);
+      }
 
       // Matching rewrites effects on the slots it touches, so the tone goes on again after.
       await new Promise((r) => setTimeout(r, 0));
       if (stillOurs()) screwTheRack();
-    })();
+
+      /**
+       * Finish the tempo match rather than leaving it on the user.
+       *
+       * Transposing moves every slot's playback rate, so the pass that follows it can still
+       * settle a slot or two short and flag them stale — Conjure handing back a rack with
+       * an amber `↻ Re-match 2` in the transport is a rack it did not finish. `staleTempoIds`
+       * is a memo recomputed on render, so each pass needs a real frame to see the result of
+       * the last one; three is enough to converge and bounded if it cannot.
+       */
+      for (let pass = 0; pass < 3; pass++) {
+        await new Promise((r) => setTimeout(r, 60));
+        if (!stillOurs() || staleTempoIdsRef.current.size === 0) break;
+        await handleRelockStale();
+      }
+    })().catch((err) => {
+      // An async IIFE drops its own rejection on the floor. Every "Conjure just didn't do
+      // anything" report so far has been something in here throwing unseen.
+      console.error("[conjure] setup failed:", err);
+      setSuggestNote("conjure stopped early — see the console");
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entries]);
 
@@ -2607,6 +2695,11 @@ export function MultiPage() {
     referenceSlotIdRef.current = keyAnchor.slot.id;
     setTempoAnchorId(tempoAnchor.slot.id);
     tempoAnchorIdRef.current = tempoAnchor.slot.id;
+    // Anchors live in localStorage keyed by track+stem, and only writing them to state is
+    // not writing them down: `applySuggestion` saves both and this path did not, so a rack
+    // set up by the fallback came back after a refresh with no anchors and nothing matched.
+    saveAnchorKey(keyAnchor.slot.trackId, keyAnchor.slot.stemName);
+    saveTempoAnchorKey(tempoAnchor.slot.trackId, tempoAnchor.slot.stemName);
     await new Promise((r) => setTimeout(r, 0));
     await handleLockAll();
   }
@@ -2722,7 +2815,28 @@ export function MultiPage() {
       };
       multiEngine.updateSlot(e.slot.id, { effects });
       setEntries((prev) =>
-        prev.map((x) => (x.slot.id === e.slot.id ? { ...x, slot: { ...x.slot, effects } } : x)),
+        prev.map((x) => {
+          if (x.slot.id !== e.slot.id) return x;
+          const s = { ...x.slot, effects };
+          // Write it down. This was live-only, so a refresh before touching anything threw
+          // the conjured tone away and brought back whatever Suggest had persisted — the
+          // same uniform flavour on every slot that a lost screw produces, from a second
+          // cause. Everything else on this path persists; this was the one gap.
+          const dur = x.buffer?.duration ?? 1;
+          saveSlotSettings(s.id, {
+            speed: s.speed, pitch: s.pitch, linkPitch: s.linkPitch,
+            gain: s.gain, muted: s.muted, soloed: s.soloed, effects: s.effects,
+            loopStartFrac: s.loopStart / dur, loopEndFrac: s.loopEnd / dur,
+            isMatched: x.isMatched ?? false, matchedBasePitch: x.matchedBasePitch ?? 0,
+            bypassMasterSpeed: s.bypassMasterSpeed,
+            pitchInterval: x.pitchInterval,
+            // Tone only — the stretch and the relation were decided by the match above.
+            stretch: x.stretch,
+            tempoRelation: x.tempoRelation,
+            phase: s.phase,
+          });
+          return { ...x, slot: s };
+        }),
       );
     }
   }
@@ -2814,6 +2928,58 @@ export function MultiPage() {
     // The ranking was computed with the other answer, so it no longer describes anything.
     suggestionsRef.current = [];
     setSuggestIndex(null);
+  }
+
+  const [backfillNote, setBackfillNote] = useState<string | null>(null);
+  const backfillRunningRef = useRef(false);
+  const backfillStopRef = useRef(false);
+
+  /**
+   * Measure the whole library once, in the background.
+   *
+   * Pressing it again while it runs stops it rather than starting a second sweep: two
+   * sweeps share one Essentia worker and one IndexedDB row per track, so the second would
+   * fight the first for both. Progress goes on the button itself — it is the only thing on
+   * screen that could report it, and a sweep this long with no number reads as a hang.
+   */
+  async function handleBackfill() {
+    if (backfillRunningRef.current) {
+      backfillStopRef.current = true;
+      setBackfillNote("stopping\u2026");
+      return;
+    }
+    const lib = libraryRef.current.length > 0 ? libraryRef.current : stemsLibrary;
+    if (lib.length === 0) { setBackfillNote("library is empty"); return; }
+    backfillRunningRef.current = true;
+    backfillStopRef.current = false;
+    try {
+      /**
+       * Throttled, because the note lives in the transport and the transport is the page.
+       *
+       * A few hundred stems means a few hundred full re-renders of a rack's worth of knobs
+       * and waveforms, for a counter nobody reads that fast. Half a second keeps it
+       * obviously alive and costs two renders a second instead of ten.
+       */
+      let lastNote = 0;
+      const res = await backfillLibraryAnalysis(lib, {
+        shouldStop: () => backfillStopRef.current,
+        onProgress: (p) => {
+          const now = Date.now();
+          if (now - lastNote < 500 && p.done < p.total) return;
+          lastNote = now;
+          setBackfillNote(`analysing ${p.done}/${p.total} \u2014 ${p.label}`);
+        },
+      });
+      setBackfillNote(
+        `${res.cancelled ? "stopped" : "done"} \u2014 ${res.analysed} measured, ${res.skipped} already known`
+        + (res.failed > 0 ? `, ${res.failed} unreadable` : ""),
+      );
+    } catch (err) {
+      console.error("[backfill] sweep failed:", err);
+      setBackfillNote("analysis failed \u2014 see the console");
+    } finally {
+      backfillRunningRef.current = false;
+    }
   }
 
   /** Put back exactly what the first suggestion overwrote. */
@@ -3158,6 +3324,8 @@ export function MultiPage() {
           suggestions={suggestions}
           suggestIndex={suggestIndex}
           onUndoSuggest={suggestUndoRef.current ? handleUndoSuggest : undefined}
+          onBackfill={handleBackfill}
+          backfillNote={backfillNote}
           suggestNote={suggestNote}
           suggestKeepLoops={suggestKeepLoops}
           onToggleKeepLoops={handleToggleKeepLoops}

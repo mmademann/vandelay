@@ -139,7 +139,7 @@ section("2. every persisted property is in MultiSlotSavedSettings (refresh)");
 section("3. EVERY saveSlotSettings call site writes EVERY saved property");
 {
   const sites = [...callBodies(multiPage, "saveSlotSettings"), ...callBodies(slotStrip, "saveSlotSettings")];
-  ok("found the expected number of call sites (6)", sites.length === 6, `found ${sites.length}`);
+  ok("found the expected number of call sites (7)", sites.length === 7, `found ${sites.length}`);
   for (const site of sites) {
     const missing = PROPERTIES.filter((p) => p.saved)
       .map((p) => (typeof p.saved === "string" ? p.saved : p.name))
@@ -895,7 +895,10 @@ section("12r. Conjure decides, it does not shuffle");
      "a library-wide search cannot decode hundreds of stems to find three");
   ok("the setup half waits for the decode, then goes through the normal Suggest path",
      /const want = pendingConjureRef\.current;/.test(multiPage)
-       && /if \(entries\.some\(\(e\) => e\.loading \|\| !e\.sourceBuffer\)\) return;/.test(multiPage)
+       && /if \(entries\.some\(\(e\) => e\.loading\)\) return;/.test(multiPage)
+       // A failed decode is settled, not pending: it leaves loading false and no buffer, so
+       // folding the two into one guard stalled Conjure forever and said nothing.
+       && /setSuggestNote\("a stem failed to load/.test(multiPage)
        && /await handlePickSuggestion\(0\);/.test(multiPage),
      "applying the candidate directly would skip the undo snapshot and leave the panel out of step");
   // Both of these shipped broken and both read as "Conjure only works sometimes".
