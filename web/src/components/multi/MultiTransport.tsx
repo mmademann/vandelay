@@ -199,10 +199,18 @@ interface Props {
   onDeleteVersion: (id: string) => void;
   /** Any slot still decoding. Matching now would quantize against a half-loaded rack. */
   slotsLoading: boolean;
-  gridNote: string | null;
-  onDismissGridNote: () => void;
   /** Slots whose stretch no longer agrees with the anchor's current tempo. */
   staleTempoCount: number;
+  matchStatus: {
+    loading: number;
+    hasKeyAnchor: boolean;
+    hasTempoAnchor: boolean;
+    keyTotal: number;
+    keyMatched: number;
+    tempoTotal: number;
+    tempoMatched: number;
+    tempoStale: number;
+  };
   onRelockStale: () => void;
   autoRelock: boolean;
   onToggleAutoRelock: () => void;
@@ -219,7 +227,7 @@ function buildExportFilename(activeSessionName: string | null, slotTitles: strin
   return `${unique.slice(0, 2).join(" × ")} +${unique.length - 2}`;
 }
 
-export function MultiTransport({ masterSettings, slotCount, referenceSlotId, activeSessionName, slotTitles, getSlotsAndBuffers, onStopAll, onPlayAll, onRewindAll, onThrowSettingsChange, chopSettings, onChopSettingsChange, synthPanel, onToggleSynthPanel, onMasterSpeedChange, throwPresets, onSaveThrowPreset, onDeleteThrowPreset, onApplyThrowPreset, isPlaying, onMatchAll, onTempoMatchAll, onLockAll, onComputeSuggestions, onPickSuggestion, suggestions, suggestIndex, onUndoSuggest, suggestNote, suggestKeepLoops, onToggleKeepLoops, versions, onSaveVersion, onRestoreVersion, onDeleteVersion, slotsLoading, gridNote, onDismissGridNote, staleTempoCount, onRelockStale, autoRelock, onToggleAutoRelock, tempoAnchorId, onRandomSession, randomDisabled }: Props) {
+export function MultiTransport({ masterSettings, slotCount, referenceSlotId, activeSessionName, slotTitles, getSlotsAndBuffers, onStopAll, onPlayAll, onRewindAll, onThrowSettingsChange, chopSettings, onChopSettingsChange, synthPanel, onToggleSynthPanel, onMasterSpeedChange, throwPresets, onSaveThrowPreset, onDeleteThrowPreset, onApplyThrowPreset, isPlaying, onMatchAll, onTempoMatchAll, onLockAll, onComputeSuggestions, onPickSuggestion, suggestions, suggestIndex, onUndoSuggest, suggestNote, suggestKeepLoops, onToggleKeepLoops, versions, onSaveVersion, onRestoreVersion, onDeleteVersion, slotsLoading, staleTempoCount, matchStatus, onRelockStale, autoRelock, onToggleAutoRelock, tempoAnchorId, onRandomSession, randomDisabled }: Props) {
   const [loopCount, setLoopCount] = useState(1);
   const [recording, setRecording] = useState(false);
   const [recElapsed, setRecElapsed] = useState(0);
@@ -300,6 +308,15 @@ export function MultiTransport({ masterSettings, slotCount, referenceSlotId, act
   const [chopPanelOpen, setChopPanelOpen] = useState(false);
   const chopPanelRef = useRef<HTMLDivElement>(null);
   const chopBtnRef = useRef<HTMLButtonElement>(null);
+  // The outboard lives behind one control. Clock and three synth panels sat loose in the
+  // transport, which made four of its buttons about hardware most sessions never touch —
+  // and put "TB-03" next to "Match All" as though they were the same kind of thing.
+  const [matchPanelOpen, setMatchPanelOpen] = useState(false);
+  const matchPanelRef = useRef<HTMLDivElement>(null);
+  const matchBtnRef = useRef<HTMLButtonElement>(null);
+  const [midiPanelOpen, setMidiPanelOpen] = useState(false);
+  const midiPanelRef = useRef<HTMLDivElement>(null);
+  const midiBtnRef = useRef<HTMLButtonElement>(null);
   const throwPanelRef = useRef<HTMLDivElement>(null);
   const throwBtnRef = useRef<HTMLButtonElement>(null);
   const exportPanelRef = useRef<HTMLDivElement>(null);
@@ -311,9 +328,38 @@ export function MultiTransport({ masterSettings, slotCount, referenceSlotId, act
   const estBytes = estimateExportBytes(totalSec, format, quality);
   const preset = EXPORT_PRESETS[quality];
 
+  /**
+   * The rack's match state, as the two things worth seeing without opening anything.
+   *
+   * "Full" needs BOTH dimensions done, and needs an anchor for each — a rack with only a
+   * tempo anchor is not matched, it is half-set-up, and lighting the button for it would be
+   * a lie. Stale wins over full because a drifted slot is the one case that needs action.
+   */
+  const matchStale = matchStatus.tempoStale > 0;
+  /**
+   * Per-dimension "done", for the tick on each row.
+   *
+   * Needs the anchor AND at least one follower: with nothing to match, "matched" is not
+   * true, it is vacuous, and a tick on an empty rack is the kind of thing you stop trusting.
+   */
+  const keysDone = matchStatus.hasKeyAnchor && matchStatus.keyTotal > 0
+    && matchStatus.keyMatched === matchStatus.keyTotal && matchStatus.loading === 0;
+  const temposDone = matchStatus.hasTempoAnchor && matchStatus.tempoTotal > 0
+    && matchStatus.tempoMatched === matchStatus.tempoTotal && matchStatus.loading === 0;
+  /**
+   * Done means everything that CAN be matched is.
+   *
+   * This used to demand both dimensions, so a rack with only a tempo anchor stayed grey
+   * however many times you pressed Match Tempos — correct by the letter, and the control
+   * looked dead. With one anchor, that one dimension is the whole job.
+   */
+  const matchFull = !matchStale && (keysDone || temposDone)
+    && (!matchStatus.hasKeyAnchor || keysDone)
+    && (!matchStatus.hasTempoAnchor || temposDone);
+
   // Close panels on outside click
   useEffect(() => {
-    if (!throwPanelOpen && !exportPanelOpen && !chopPanelOpen) return;
+    if (!throwPanelOpen && !exportPanelOpen && !chopPanelOpen && !midiPanelOpen && !matchPanelOpen) return;
     function handleClick(e: MouseEvent) {
       if (
         throwPanelRef.current && !throwPanelRef.current.contains(e.target as Node) &&
@@ -333,10 +379,22 @@ export function MultiTransport({ masterSettings, slotCount, referenceSlotId, act
       ) {
         setChopPanelOpen(false);
       }
+      if (
+        midiPanelRef.current && !midiPanelRef.current.contains(e.target as Node) &&
+        midiBtnRef.current && !midiBtnRef.current.contains(e.target as Node)
+      ) {
+        setMidiPanelOpen(false);
+      }
+      if (
+        matchPanelRef.current && !matchPanelRef.current.contains(e.target as Node) &&
+        matchBtnRef.current && !matchBtnRef.current.contains(e.target as Node)
+      ) {
+        setMatchPanelOpen(false);
+      }
     }
     document.addEventListener("mousedown", handleClick);
     return () => document.removeEventListener("mousedown", handleClick);
-  }, [throwPanelOpen, exportPanelOpen, chopPanelOpen]);
+  }, [throwPanelOpen, exportPanelOpen, chopPanelOpen, midiPanelOpen, matchPanelOpen]);
 
   // Pre-fill the export filename from the session so it is editable text rather than a
   // grey placeholder — the common case is exporting under the session's own name.
@@ -621,6 +679,118 @@ export function MultiTransport({ masterSettings, slotCount, referenceSlotId, act
             </span>
           )}
         </div>
+
+        {/* Beside Rec, because they are the same job by two routes: Rec captures the rack
+            as you play it, Export re-renders it offline. They were rows apart.
+            Deliberately NOT wrapped in a group with Rec — a wrapper is one atomic flex item,
+            so the pair would jump to a second row together the moment one did not fit.
+            Flat, they wrap one at a time and fill the line. */}
+        {slotCount > 0 && (
+          <div className="relative shrink-0">
+            <button
+              ref={exportBtnRef}
+              type="button"
+              onClick={() => setExportPanelOpen((o) => !o)}
+              className={cn(
+                "shrink-0 rounded px-3 py-1.5 text-xs font-bold uppercase tracking-wide transition",
+                exportPanelOpen
+                  ? "bg-accent/20 text-accent ring-1 ring-accent/40"
+                  : "bg-muted/80 text-foreground/70 hover:text-foreground hover:bg-muted",
+              )}
+            >
+              ↓ Export
+            </button>
+
+            {/* Export floating panel */}
+            {exportPanelOpen && (
+              <div
+                ref={exportPanelRef}
+                className="absolute right-0 top-full mt-1 z-50 w-72 rounded-md border border-border/55 bg-zinc-800/95 shadow-xl backdrop-blur-sm ring-1 ring-border/45 p-4 flex flex-col gap-3"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-semibold uppercase tracking-widest text-foreground/60">Export</span>
+                  <button type="button" onClick={() => setExportPanelOpen(false)}
+                    className="text-foreground/48 hover:text-foreground/86 text-sm leading-none px-1">✕</button>
+                </div>
+
+                {/* Filename */}
+                <div className="flex flex-col gap-1">
+                  <span className="text-[10px] uppercase tracking-wide text-foreground/60">Filename</span>
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="text"
+                      value={filenameDraft}
+                      onChange={(e) => setFilenameDraft(e.target.value)}
+                      placeholder={buildExportFilename(activeSessionName, slotTitles)}
+                      className="min-w-0 flex-1 rounded border border-border bg-muted/30 px-2 py-1 text-xs outline-none focus:border-accent/60 placeholder:text-foreground/48"
+                    />
+                    <span className="shrink-0 text-[10px] text-foreground/54">.{exportExtension(format)}</span>
+                  </div>
+                </div>
+
+                {/* Loops */}
+                <div className="flex items-center justify-between">
+                  <label className="text-xs text-foreground/70">Loops</label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number" min={1} max={500} value={loopCount}
+                      onChange={(e) => setLoopCount(Math.max(1, Math.min(500, Number(e.target.value) || 1)))}
+                      className="w-16 rounded border border-border bg-muted/50 px-2 py-1 text-xs outline-none focus:border-accent/60"
+                    />
+                    {totalSec > 0 && (
+                      <span className="text-[10px] text-foreground/60">≈ {formatDuration(totalSec)}</span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Format */}
+                <div className="flex items-center justify-between">
+                  <label className="text-xs text-foreground/70">Format</label>
+                  <select
+                    value={format}
+                    onChange={(e) => setFormat(e.target.value as ExportFormat)}
+                    className="rounded border border-border bg-muted/50 px-2 py-1 text-xs text-foreground outline-none focus:border-accent/60 [color-scheme:dark]"
+                  >
+                    <option value="wav">WAV</option>
+                    <option value="mp3">MP3</option>
+                  </select>
+                </div>
+
+                {/* Quality */}
+                <div className="flex items-center justify-between">
+                  <label className="text-xs text-foreground/70">Quality</label>
+                  <select
+                    value={quality}
+                    onChange={(e) => setQuality(e.target.value as ExportQuality)}
+                    className="rounded border border-border bg-muted/50 px-2 py-1 text-xs text-foreground outline-none focus:border-accent/60 [color-scheme:dark]"
+                  >
+                    {(Object.entries(EXPORT_PRESETS) as [ExportQuality, typeof preset][]).map(([key, p]) => (
+                      <option key={key} value={key}>
+                        {p.label} ({p.sampleRate / 1000}k{p.channels === 1 ? " mono" : ""})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="text-[10px] text-foreground/48">
+                  ≈ {formatFileSize(estBytes)}{format === "mp3" ? ` · ${preset.mp3Kbps}kbps` : ""}
+                </div>
+
+                {exportError && <span className="text-xs text-red-400">{exportError}</span>}
+
+                <button
+                  type="button"
+                  onClick={handleExport}
+                  disabled={exporting || masterLoopLength <= 0 || slotCount === 0}
+                  className="rounded px-3 py-1.5 text-xs font-bold uppercase tracking-wide bg-accent/20 text-accent transition hover:bg-accent/30 disabled:opacity-40"
+                >
+                  {exporting ? "Exporting…" : `Export ${format.toUpperCase()}`}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
         {recError && (
           <span className="shrink-0 text-xs text-red-400" title={recError}>{recError}</span>
         )}
@@ -630,8 +800,10 @@ export function MultiTransport({ masterSettings, slotCount, referenceSlotId, act
             survives; the whole set just transposes together. */}
         {slotCount > 0 && (
           <div className="flex shrink-0 items-center gap-2 rounded bg-muted/50 px-2.5 py-1">
-            <span className="text-[9px] font-bold uppercase tracking-widest text-foreground/48">
-              Master
+            {/* "Master" alone reads as a volume fader on sight — every other mixer puts one
+                there. Naming the thing it actually moves costs one word. */}
+            <span className="whitespace-nowrap text-[9px] font-bold uppercase tracking-widest text-foreground/48">
+              Master Speed
             </span>
             <input
               type="range"
@@ -644,7 +816,10 @@ export function MultiTransport({ masterSettings, slotCount, referenceSlotId, act
               title="Master speed — scales all slots together, preserving key relationships. Double-click to reset."
               className="h-1 w-28 cursor-pointer appearance-none rounded-full bg-border accent-accent"
             />
-            <span className="w-24 shrink-0 tabular-nums text-xs font-bold text-foreground/86">
+            {/* Sized for the number alone. This was w-24, wide enough for the semitone shift
+                beside it — but that shift is empty at 1.00x, which is where the dial sits
+                most of the time, so the control carried ~60px of dead air at rest. */}
+            <span className="shrink-0 whitespace-nowrap tabular-nums text-xs font-bold text-foreground/86">
               {masterSettings.masterSpeed.toFixed(2)}×
               <span className="ml-1 font-normal text-foreground/54">
                 {formatSemitoneShift(masterSettings.masterSpeed)}
@@ -663,74 +838,110 @@ export function MultiTransport({ masterSettings, slotCount, referenceSlotId, act
           </div>
         )}
 
-        {/* Vandelay as tempo master for outboard gear. Beside the master speed dial because
-            that dial is what it mainly does: drop the rack to 0.75x and the hardware slows
-            with it. Hidden where the browser has no Web MIDI rather than shown broken. */}
+        {/* The outboard, behind one control.
+            Clock and a button per synth used to sit loose in the transport. That is four
+            controls about hardware in a row of controls about the rack, and "TB-03" reading
+            as a peer of "Match All" is exactly the confusion this removes. The trigger still
+            carries the clock's tempo and port count, because a clock running at the wrong
+            tempo is the thing you need to see without opening anything.
+            Hidden where the browser has no Web MIDI rather than shown broken. */}
         {slotCount > 0 && midiOut.isSupported() && (
-          <button
-            type="button"
-            onClick={() => { void toggleMidi(); }}
-            title={midiError
-              ? midiError
-              : midiOn
-                ? `Sending MIDI clock at the anchor's heard tempo to: ${midiPorts.join(", ") || "no devices connected"}`
-                : "Send MIDI clock to connected hardware, so its sequencers follow this tempo"}
-            data-anchored={midiAnchored}
-            className={cn(
-              "shrink-0 rounded px-3 py-1.5 text-xs font-bold uppercase tracking-wide transition",
-              midiOn
-                ? "bg-accent/20 text-accent ring-1 ring-accent/40"
-                : "bg-muted/80 text-foreground/70 hover:text-foreground hover:bg-muted",
-            )}
-          >
-            &#9834; Clock
-            {midiOn && (
-              /* The tempo it is ACTUALLY sending, not the one you might assume. Without an
-                 anchor it holds its last value, and a clock at 120 while the rack plays at
-                 73 is the kind of thing you notice an hour later. */
-              <span className={cn(
-                "ml-1.5 rounded px-1.5 py-0.5 text-[9px] font-medium normal-case tracking-normal tabular-nums",
-                midiAnchored ? "bg-foreground/10 text-foreground/86" : "bg-amber-500/20 text-amber-300",
-              )}>
-                {midiAnchored ? `${Math.round(midiBpm)} bpm` : "no anchor"}
-                {" · "}{midiPorts.length} out
-              </span>
-            )}
-          </button>
-        )}
-
-        {/* A button per piece of outboard gear. They sit beside Clock because they are the
-            same idea — vandelay driving hardware — and because neither does anything until
-            MIDI is on. Shown even with the synth unplugged: the panel is a patch editor
-            first and a controller second, so it is worth opening either way. */}
-        {slotCount > 0 && midiOut.isSupported() && MIDI_DEVICES.map((d) => {
-          // Whether the box is actually on the end of a cable. Worth saying on the button:
-          // the panel opens either way, and without this there is nothing to distinguish
-          // editing a patch from editing a patch nobody is listening to.
-          const plugged = midiPorts.some((n) => matchesPort(d, n));
-          return (
+          <div className="relative shrink-0">
             <button
-              key={d.id}
+              ref={midiBtnRef}
               type="button"
-              onClick={() => onToggleSynthPanel(d.id)}
-              title={plugged
-                ? `${d.name} is connected — front panel, including the parameters buried in its menus`
-                : `${d.name} front panel. Nothing by that name is plugged in, so this edits the patch only.`}
+              onClick={() => setMidiPanelOpen((v) => !v)}
+              title="Outboard: MIDI clock out and the synth front panels"
               className={cn(
                 "flex shrink-0 items-center gap-1.5 rounded px-3 py-1.5 text-xs font-bold uppercase tracking-wide transition",
-                synthPanel === d.id
+                midiOn || synthPanel
                   ? "bg-accent/20 text-accent ring-1 ring-accent/40"
                   : "bg-muted/80 text-foreground/70 hover:text-foreground hover:bg-muted",
               )}
             >
-              {d.name}
-              <span className={cn(
-                "h-1.5 w-1.5 rounded-full",
-                plugged ? "bg-accent" : "bg-foreground/20",
-              )} />
+              &#9834; Outboard
+              {midiOn && (
+                <span className={cn(
+                  "rounded px-1.5 py-0.5 text-[9px] font-medium normal-case tracking-normal tabular-nums",
+                  midiAnchored ? "bg-foreground/10 text-foreground/86" : "bg-amber-500/20 text-amber-300",
+                )}>
+                  {midiAnchored ? `${Math.round(midiBpm)} bpm` : "no anchor"}
+                  {" \u00b7 "}{midiPorts.length} out
+                </span>
+              )}
             </button>
-          );
-        })}
+
+            {midiPanelOpen && (
+              <div
+                ref={midiPanelRef}
+                className="absolute left-0 top-full mt-1 z-50 w-72 rounded-md border border-border/45 bg-zinc-800/95 p-3 shadow-xl ring-1 ring-border/35 backdrop-blur-sm"
+              >
+                <div className="mb-2 text-[10px] font-semibold uppercase tracking-widest text-foreground/48">Outboard</div>
+                <div className="flex flex-wrap gap-1.5">
+            <button
+                type="button"
+                onClick={() => { void toggleMidi(); }}
+                title={midiError
+                  ? midiError
+                  : midiOn
+                    ? `Sending MIDI clock at the anchor's heard tempo to: ${midiPorts.join(", ") || "no devices connected"}`
+                    : "Send MIDI clock to connected hardware, so its sequencers follow this tempo"}
+                data-anchored={midiAnchored}
+                className={cn(
+                  "shrink-0 rounded px-3 py-1.5 text-xs font-bold uppercase tracking-wide transition",
+                  midiOn
+                    ? "bg-accent/20 text-accent ring-1 ring-accent/40"
+                    : "bg-muted/80 text-foreground/70 hover:text-foreground hover:bg-muted",
+                )}
+              >
+                &#9834; Clock
+                {midiOn && (
+                  /* The tempo it is ACTUALLY sending, not the one you might assume. Without an
+                     anchor it holds its last value, and a clock at 120 while the rack plays at
+                     73 is the kind of thing you notice an hour later. */
+                  <span className={cn(
+                    "ml-1.5 rounded px-1.5 py-0.5 text-[9px] font-medium normal-case tracking-normal tabular-nums",
+                    midiAnchored ? "bg-foreground/10 text-foreground/86" : "bg-amber-500/20 text-amber-300",
+                  )}>
+                    {midiAnchored ? `${Math.round(midiBpm)} bpm` : "no anchor"}
+                    {" · "}{midiPorts.length} out
+                  </span>
+                )}
+              </button>
+
+            {MIDI_DEVICES.map((d) => {
+              // Whether the box is actually on the end of a cable. Worth saying on the button:
+              // the panel opens either way, and without this there is nothing to distinguish
+              // editing a patch from editing a patch nobody is listening to.
+              const plugged = midiPorts.some((n) => matchesPort(d, n));
+              return (
+                <button
+                  key={d.id}
+                  type="button"
+                  onClick={() => onToggleSynthPanel(d.id)}
+                  title={plugged
+                    ? `${d.name} is connected — front panel, including the parameters buried in its menus`
+                    : `${d.name} front panel. Nothing by that name is plugged in, so this edits the patch only.`}
+                  className={cn(
+                    "flex shrink-0 items-center gap-1.5 rounded px-3 py-1.5 text-xs font-bold uppercase tracking-wide transition",
+                    synthPanel === d.id
+                      ? "bg-accent/20 text-accent ring-1 ring-accent/40"
+                      : "bg-muted/80 text-foreground/70 hover:text-foreground hover:bg-muted",
+                  )}
+                >
+                  {d.name}
+                  <span className={cn(
+                    "h-1.5 w-1.5 rounded-full",
+                    plugged ? "bg-accent" : "bg-foreground/20",
+                  )} />
+                </button>
+              );
+            })}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* One control for the whole feature.
             It started as three loose buttons — Suggest, a keep-loops toggle, an undo — which
@@ -914,68 +1125,152 @@ export function MultiTransport({ masterSettings, slotCount, referenceSlotId, act
           </div>
         )}
 
+        {/* Beside Suggest: both answer "decide this for me". Adjacent and not merged,
+            though — Conjure REPLACES the loaded rack and Suggest only re-dresses it, and
+            one control for both would hide a destructive action behind a harmless one.
+            Was "Random", and the name was the honest description of what it did:
+            shuffle the library and hope. Everything needed to do better was already
+            measured — a key and a tempo per stem in the metadata cache — so it now picks
+            three that fit, then hands the loaded rack to the same Suggest ranking the
+            panel beside it uses, which chooses the loops, phases and tone. */}
+        <button
+          type="button"
+          onClick={onRandomSession}
+          disabled={randomDisabled}
+          className="shrink-0 rounded px-3 py-1.5 text-xs font-bold uppercase tracking-wide bg-muted/80 text-foreground/70 transition hover:text-foreground hover:bg-muted disabled:opacity-30"
+          title="Build a rack from three stems that fit — picked on key and tempo, then loops, phase and tone chosen by Suggest, and keys and tempos matched"
+        >
+          ✦ Conjure
+        </button>
+
         {/* Everything, in the one order that works: keys first, then tempos.
             Match Keys writes Speed and tempo matching reads it, so the reverse order leaves
-            every slave stale. Set the two anchors, press this, done. The two buttons beside
-            it stay for when you want one dimension without the other. */}
+            every slave stale. Set the two anchors, press this, done.
+            The single-dimension versions live behind the caret rather than beside it: the
+            whole point of Match All is that you do not have to choose, and three buttons in
+            a row invited choosing. Re-match stays outside — it is an alert, not a command. */}
+        {/* One button that opens a panel — the same shape as Outboard, Chop, Throw and
+            Export. This was a split button with its own caret, which is a second pattern for
+            no reason: nothing else in this bar has two click targets.
+            Match All is the first row because it is the one you want; the other two are
+            there for when you want a single dimension. */}
         {slotCount >= 2 && (
-          <button
-            type="button"
-            onClick={onLockAll}
-            disabled={(!referenceSlotId && !tempoAnchorId) || slotsLoading}
-            className="shrink-0 rounded px-3 py-1.5 text-xs font-bold uppercase tracking-wide bg-accent/15 text-accent ring-1 ring-accent/30 transition hover:bg-accent/25 disabled:opacity-30 disabled:hover:bg-accent/15"
-            title={(!referenceSlotId && !tempoAnchorId)
-              ? "Set a key anchor and a tempo anchor first"
-              : slotsLoading
-                ? "Waiting for every slot to finish loading"
-                : "Match keys, then match tempos — the order that holds. Runs whichever anchors are set."}
-          >
-            ⚓ Match All
-          </button>
-        )}
+          <div className="relative shrink-0">
+            <button
+              ref={matchBtnRef}
+              type="button"
+              onClick={() => setMatchPanelOpen((v) => !v)}
+              className={cn(
+                "flex shrink-0 items-center gap-1.5 rounded px-3 py-1.5 text-xs font-bold uppercase tracking-wide transition",
+                matchStale
+                  ? "bg-amber-500/20 text-amber-300 ring-1 ring-amber-400/40"
+                  : matchFull
+                    ? "bg-accent/20 text-accent ring-1 ring-accent/40"
+                    : "bg-accent/15 text-accent ring-1 ring-accent/30 hover:bg-accent/25",
+              )}
+              title={matchStale
+                ? "Some slots drifted from the tempo anchor"
+                : matchFull
+                  ? "Every slot is matched to its anchors"
+                  : "Match the rack to its anchors"}
+            >
+              ⚓ Match
+              {/* The rack's state, on the control that changes it. A button that looks the
+                  same whether the rack is matched or not is the reason you had to open the
+                  panel to find out. Dot rather than a number: the counts are in the panel,
+                  and the thing you want at a glance is done / drifted / not yet. */}
+              <span className={cn(
+                "h-1.5 w-1.5 rounded-full",
+                matchStale ? "bg-amber-300" : matchFull ? "bg-accent" : "bg-foreground/25",
+              )} />
+            </button>
 
-        {slotCount >= 2 && (
-          <button
-            type="button"
-            onClick={onMatchAll}
-            disabled={!referenceSlotId}
-            className="shrink-0 rounded px-3 py-1.5 text-xs font-bold uppercase tracking-wide bg-muted/80 text-foreground/70 transition hover:text-accent hover:bg-muted disabled:opacity-30 disabled:hover:text-foreground/70"
-            title={referenceSlotId
-              ? "Pitch-shift every other slot into key with the key anchor."
-              : "Set a key anchor on a slot first — then every other slot shifts into its key"}
-          >
-            ↻ Match Keys
-          </button>
-        )}
-
-        {/* Stretch all slots onto the tempo anchor's grid. Independent of key matching:
-            stretching changes duration only, so both can be applied to the same slot. */}
-        {slotCount >= 2 && (
-          <button
-            type="button"
-            onClick={onTempoMatchAll}
-            disabled={!tempoAnchorId || slotsLoading}
-            className="shrink-0 rounded px-3 py-1.5 text-xs font-bold uppercase tracking-wide bg-muted/80 text-foreground/70 transition hover:text-orange-300 hover:bg-muted disabled:opacity-30 disabled:hover:text-foreground/70"
-            title={tempoAnchorId
-              ? slotsLoading
-                ? "Waiting for every slot to finish loading — matching now would quantize against a half-loaded rack"
-                : "Time-stretch every other slot to the tempo anchor's tempo. Pitch is unchanged, so key matching still holds."
-              : "Set a tempo anchor on a slot first — then every other slot stretches to its tempo"}
-          >
-            ↻ Match Tempos
-            {/* Result rides on the button rather than as a separate element — it describes
-                what this button just did, and a floating note was easy to miss. */}
-            {gridNote && (
-              <span
-                onClick={(e) => { e.stopPropagation(); onDismissGridNote(); }}
-                className="ml-1.5 rounded bg-orange-400/15 px-1.5 py-0.5 text-[9px] font-medium normal-case tracking-normal text-orange-300/90"
-                title="Click to dismiss"
+            {matchPanelOpen && (
+              <div
+                ref={matchPanelRef}
+                className="absolute left-0 top-full mt-1 z-50 flex w-64 flex-col gap-2 rounded-md border border-border/45 bg-zinc-800/95 p-3 shadow-xl ring-1 ring-border/35 backdrop-blur-sm"
               >
-                {gridNote}
-              </span>
+                <div className="text-[10px] font-semibold uppercase tracking-widest text-foreground/48">Match</div>
+
+
+
+                {/* Keys first, then tempos — Match Keys writes Speed and tempo matching reads
+                    it, so the reverse order leaves every slave stale. Set the two anchors,
+                    press this, done. */}
+                <button
+                  type="button"
+                  onClick={() => onLockAll()}
+                  disabled={(!referenceSlotId && !tempoAnchorId) || slotsLoading}
+                  className="w-full rounded bg-accent/15 px-2.5 py-1.5 text-left text-xs font-bold uppercase tracking-wide text-accent ring-1 ring-accent/30 transition hover:bg-accent/25 disabled:opacity-30 disabled:hover:bg-accent/15"
+                  title={(!referenceSlotId && !tempoAnchorId)
+                    ? "Set a key anchor and a tempo anchor first"
+                    : slotsLoading
+                      ? "Waiting for every slot to finish loading"
+                      : "Match keys, then match tempos — the order that holds. Runs whichever anchors are set."}
+                >
+                  <span className="flex items-center justify-between gap-2">
+                    <span>⚓ Match All</span>
+                    {matchFull && <span className="text-accent">✓</span>}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onMatchAll()}
+                  disabled={!referenceSlotId}
+                  className="w-full rounded bg-muted/80 px-2.5 py-1.5 text-left text-xs font-bold uppercase tracking-wide text-foreground/70 transition hover:bg-muted hover:text-accent disabled:opacity-30 disabled:hover:bg-muted/80 disabled:hover:text-foreground/70"
+                  title={referenceSlotId
+                    ? "Pitch-shift every other slot into key with the key anchor."
+                    : "Set a key anchor on a slot first — then every other slot shifts into its key"}
+                >
+                  <span className="flex items-center justify-between gap-2">
+                    <span>↻ Match Keys</span>
+                    {keysDone && <span className="text-accent">✓</span>}
+                  </span>
+                </button>
+
+                {/* Stretch all slots onto the tempo anchor's grid. Independent of key matching:
+                    stretching changes duration only, so both can be applied to the same slot. */}
+                <button
+                  type="button"
+                  onClick={() => onTempoMatchAll()}
+                  disabled={!tempoAnchorId || slotsLoading}
+                  className="w-full rounded bg-muted/80 px-2.5 py-1.5 text-left text-xs font-bold uppercase tracking-wide text-foreground/70 transition hover:bg-muted hover:text-orange-300 disabled:opacity-30 disabled:hover:bg-muted/80 disabled:hover:text-foreground/70"
+                  title={tempoAnchorId
+                    ? slotsLoading
+                      ? "Waiting for every slot to finish loading — matching now would quantize against a half-loaded rack"
+                      : "Time-stretch every other slot to the tempo anchor's tempo. Pitch is unchanged, so key matching still holds."
+                    : "Set a tempo anchor on a slot first — then every other slot stretches to its tempo"}
+                >
+                  <span className="flex items-center justify-between gap-2">
+                    <span>↻ Match Tempos</span>
+                    {matchStale
+                      ? <span className="text-[9px] font-medium normal-case tracking-normal text-amber-300">drifted</span>
+                      : temposDone && <span className="text-orange-300">✓</span>}
+                  </span>
+                </button>
+
+                {/* The one setting here, in the menu it belongs to rather than loose in the
+                    bar beside it. A checkbox row, because it is a preference, not an action:
+                    the three above DO something, this one changes what happens next. */}
+                {tempoAnchorId && (
+                  <label className="flex cursor-pointer items-center gap-2 rounded px-2.5 py-1.5 text-[10px] text-foreground/60 transition hover:bg-muted/50 hover:text-foreground/86">
+                    <input
+                      type="checkbox"
+                      checked={autoRelock}
+                      onChange={onToggleAutoRelock}
+                      className="h-3 w-3 accent-orange-400"
+                    />
+                    <span>Re-match automatically when the anchor&apos;s tempo changes</span>
+                  </label>
+                )}
+
+
+              </div>
             )}
-          </button>
+          </div>
         )}
+
 
         {/* Re-match: only the slots that drifted, unlike Match Tempos which rebuilds all of
             them. Appears only when something is actually stale so it is not one more
@@ -991,147 +1286,8 @@ export function MultiTransport({ masterSettings, slotCount, referenceSlotId, act
           </button>
         )}
 
-        {slotCount >= 2 && tempoAnchorId && (
-          <button
-            type="button"
-            onClick={onToggleAutoRelock}
-            className={cn(
-              "shrink-0 rounded px-2 py-1.5 text-[10px] font-bold uppercase tracking-wide transition",
-              autoRelock
-                ? "bg-orange-500/15 text-orange-300 ring-1 ring-orange-400/25"
-                : "bg-muted/80 text-foreground/60 hover:text-foreground/86",
-            )}
-            title={autoRelock
-              ? "Auto-match is ON — slots re-match themselves shortly after the anchor's tempo changes"
-              : "Auto-match is OFF — slots go amber when they drift and wait for you to re-match"}
-          >
-            auto-match {autoRelock ? "on" : "off"}
-          </button>
-        )}
 
-        {/* Export, Random and Throw are NOT wrapped in a group. Grouping them is what put
-            all three on a second row the moment the first one would not fit: a wrapper is
-            one atomic flex item. Flat, they wrap one at a time and fill the line. */}
-        {slotCount > 0 && (
-          <div className="relative shrink-0">
-            <button
-              ref={exportBtnRef}
-              type="button"
-              onClick={() => setExportPanelOpen((o) => !o)}
-              className={cn(
-                "shrink-0 rounded px-3 py-1.5 text-xs font-bold uppercase tracking-wide transition",
-                exportPanelOpen
-                  ? "bg-accent/20 text-accent ring-1 ring-accent/40"
-                  : "bg-muted/80 text-foreground/70 hover:text-foreground hover:bg-muted",
-              )}
-            >
-              ↓ Export
-            </button>
 
-            {/* Export floating panel */}
-            {exportPanelOpen && (
-              <div
-                ref={exportPanelRef}
-                className="absolute right-0 top-full mt-1 z-50 w-72 rounded-md border border-border/55 bg-zinc-800/95 shadow-xl backdrop-blur-sm ring-1 ring-border/45 p-4 flex flex-col gap-3"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-semibold uppercase tracking-widest text-foreground/60">Export</span>
-                  <button type="button" onClick={() => setExportPanelOpen(false)}
-                    className="text-foreground/48 hover:text-foreground/86 text-sm leading-none px-1">✕</button>
-                </div>
-
-                {/* Filename */}
-                <div className="flex flex-col gap-1">
-                  <span className="text-[10px] uppercase tracking-wide text-foreground/60">Filename</span>
-                  <div className="flex items-center gap-1">
-                    <input
-                      type="text"
-                      value={filenameDraft}
-                      onChange={(e) => setFilenameDraft(e.target.value)}
-                      placeholder={buildExportFilename(activeSessionName, slotTitles)}
-                      className="min-w-0 flex-1 rounded border border-border bg-muted/30 px-2 py-1 text-xs outline-none focus:border-accent/60 placeholder:text-foreground/48"
-                    />
-                    <span className="shrink-0 text-[10px] text-foreground/54">.{exportExtension(format)}</span>
-                  </div>
-                </div>
-
-                {/* Loops */}
-                <div className="flex items-center justify-between">
-                  <label className="text-xs text-foreground/70">Loops</label>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="number" min={1} max={500} value={loopCount}
-                      onChange={(e) => setLoopCount(Math.max(1, Math.min(500, Number(e.target.value) || 1)))}
-                      className="w-16 rounded border border-border bg-muted/50 px-2 py-1 text-xs outline-none focus:border-accent/60"
-                    />
-                    {totalSec > 0 && (
-                      <span className="text-[10px] text-foreground/60">≈ {formatDuration(totalSec)}</span>
-                    )}
-                  </div>
-                </div>
-
-                {/* Format */}
-                <div className="flex items-center justify-between">
-                  <label className="text-xs text-foreground/70">Format</label>
-                  <select
-                    value={format}
-                    onChange={(e) => setFormat(e.target.value as ExportFormat)}
-                    className="rounded border border-border bg-muted/50 px-2 py-1 text-xs text-foreground outline-none focus:border-accent/60 [color-scheme:dark]"
-                  >
-                    <option value="wav">WAV</option>
-                    <option value="mp3">MP3</option>
-                  </select>
-                </div>
-
-                {/* Quality */}
-                <div className="flex items-center justify-between">
-                  <label className="text-xs text-foreground/70">Quality</label>
-                  <select
-                    value={quality}
-                    onChange={(e) => setQuality(e.target.value as ExportQuality)}
-                    className="rounded border border-border bg-muted/50 px-2 py-1 text-xs text-foreground outline-none focus:border-accent/60 [color-scheme:dark]"
-                  >
-                    {(Object.entries(EXPORT_PRESETS) as [ExportQuality, typeof preset][]).map(([key, p]) => (
-                      <option key={key} value={key}>
-                        {p.label} ({p.sampleRate / 1000}k{p.channels === 1 ? " mono" : ""})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="text-[10px] text-foreground/48">
-                  ≈ {formatFileSize(estBytes)}{format === "mp3" ? ` · ${preset.mp3Kbps}kbps` : ""}
-                </div>
-
-                {exportError && <span className="text-xs text-red-400">{exportError}</span>}
-
-                <button
-                  type="button"
-                  onClick={handleExport}
-                  disabled={exporting || masterLoopLength <= 0 || slotCount === 0}
-                  className="rounded px-3 py-1.5 text-xs font-bold uppercase tracking-wide bg-accent/20 text-accent transition hover:bg-accent/30 disabled:opacity-40"
-                >
-                  {exporting ? "Exporting…" : `Export ${format.toUpperCase()}`}
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Conjure. Was "Random", and the name was the honest description of what it did:
-            shuffle the library and hope. Everything needed to do better was already
-            measured — a key and a tempo per stem in the metadata cache — so it now picks
-            three that fit, then hands the loaded rack to the same Suggest ranking the
-            panel beside it uses, which chooses the loops, phases and tone. */}
-        <button
-          type="button"
-          onClick={onRandomSession}
-          disabled={randomDisabled}
-          className="shrink-0 rounded px-3 py-1.5 text-xs font-bold uppercase tracking-wide bg-muted/80 text-foreground/70 transition hover:text-foreground hover:bg-muted disabled:opacity-30"
-          title="Build a rack from three stems that fit — picked on key and tempo, then loops, phase and tone chosen by Suggest, and keys and tempos matched"
-        >
-          ✦ Conjure
-        </button>
 
         {/* Chop gets its own control rather than living inside Throw's panel. Both are
             momentary gestures, but one is an echo send and the other is the transport — and

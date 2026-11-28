@@ -348,7 +348,15 @@ await attempt("conjure", async () => {
   await page.getByRole("button", { name: /Conjure/i }).first().click({ timeout: 10000 });
   // It navigates, decodes three stems, then runs the Suggest ranking over them.
   await page.waitForFunction(() => document.querySelectorAll("canvas").length >= 3, null, { timeout: 180000 });
-  await page.waitForTimeout(12000);
+  await page.waitForTimeout(8000);
+  // Transposing the rack is the LAST thing Conjure does, and it costs a second match pass —
+  // a stretch per slot. Wait for the pitch to land rather than guessing a sleep; the
+  // explicit check further down is what reports it if it never does.
+  await page.waitForFunction(
+    () => /Pitch\s*[+-]?[1-9]\d*st/i.test(document.body.innerText),
+    null, { timeout: 120000 },
+  ).catch(() => {});
+  await page.waitForTimeout(3000);
   step.conjureSlots = await page.locator("canvas").count();
   if (step.conjureSlots < 3) throw new Error(`expected 3 slots, got ${step.conjureSlots}`);
   const body = await page.locator("body").innerText();
@@ -358,6 +366,31 @@ await attempt("conjure", async () => {
   // A raw id here would mean the title race is back, on the path that loads three at once.
   const bareIds = (body.match(/\b[A-Za-z0-9_-]{11}\b/g) ?? []).filter((t) => /[A-Z]/.test(t) && /[a-z]/.test(t) && /[0-9_-]/.test(t));
   step.conjureSuspectIds = bareIds.length;
+
+  // Conjure claims four things beyond loading slots, and every one has been reported broken.
+  // Asserted rather than taken on trust.
+  step.conjureLoopSpans = [...body.matchAll(/(\d+:\d{2})\s*\/\s*(\d+:\d{2})/g)].map((m) => m[2]);
+  const speed = body.match(/(\d\.\d{2})×/);
+  step.conjureMasterSpeed = speed ? speed[1] : "(none)";
+  step.conjureReverbs = [...body.matchAll(/Reverb\s*(\d+)%/gi)].map((m) => Number(m[1]));
+  step.conjureDelays = [...body.matchAll(/Delay\s*(\d+)%/gi)].map((m) => Number(m[1]));
+  // A loop still the length of its own track means no region was ever chosen.
+  const durations = [...body.matchAll(/(\d+:\d{2})\s*\/\s*(\d+:\d{2})/g)].map((m) => m[1]);
+  const secs = (t) => Number(t.split(":")[0]) * 60 + Number(t.split(":")[1]);
+  step.conjurePitches = [...body.matchAll(/Pitch\s*([+-]?\d+)st/gi)].map((m) => Number(m[1]));
+  if (speed && speed[1] === "1.00") throw new Error("master speed left at 1.00x");
+  if (step.conjureReverbs.length && step.conjureReverbs.every((r) => r === 0)) throw new Error("every slot left dry");
+  if (step.conjureDelays.length && step.conjureDelays.every((d) => d === 0)) throw new Error("every slot left without an echo");
+  // The final tone pass rolls per slot, so three identical numbers mean a single uniform
+  // writer got there last — which is what an overrunning arrange used to do.
+  if (step.conjureReverbs.length > 1 && new Set(step.conjureReverbs).size === 1)
+    throw new Error(`every slot got the same tone (${step.conjureReverbs[0]}%) — the final screw was overwritten`);
+  if (durations.length && step.conjureLoopSpans.every((s, i) => secs(s) >= secs(durations[i]) - 1))
+    throw new Error("no loop region chosen — every slot still spans its whole track");
+  // The key anchor used to come out at Pitch 0, playing exactly as the record does.
+  if (step.conjurePitches.length && step.conjurePitches.every((p) => p === 0))
+    throw new Error("nothing transposed — the rack is still in its original key");
+  if (!/tempo anchor/i.test(body)) throw new Error("no tempo anchor set");
 });
 await shot("07-conjure");
 

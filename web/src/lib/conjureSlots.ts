@@ -19,11 +19,27 @@ import { keyDistance, stretchCost } from "./suggestSetup";
  * pipeline that runs afterwards picks the loops, phases and tone the same way.
  */
 
-/** One rhythm part, one low part, one voice. A rack of three drum stems is not a rack. */
-const ROLE_SLOTS: StemName[][] = [
-  ["drums"],
-  ["bass"],
-  ["vocals", "other"],
+/**
+ * The shapes a rack can take. One role per slot, so no shape can return three drum stems.
+ *
+ * The drumless shape exists because a rack does not need a beat to work — bass under two
+ * melodic stems is a different and often better thing than the same three with drums on top,
+ * and with only the first shape you could never get there by pressing the button.
+ *
+ * Weighted by repetition rather than a probability table: listing a shape twice makes it
+ * twice as likely, which keeps the odds visible instead of hidden in a number.
+ */
+const ROLE_SHAPES: StemName[][][] = [
+  // "other" is the workhorse: demucs puts chords, pads, keys and most of the arrangement
+  // there, so it is what a stem sounds like when you imagine one.
+  [["drums"], ["other"], ["vocals", "other"]],
+  [["drums"], ["vocals"], ["other"]],
+  // Only one shape in four takes a bass stem. A demucs bass stem is usually sub and little
+  // else — on its own it is a barely audible low tone, not a part, and a rack built around
+  // one sounds like two stems and a rumble. Worth having, not worth having every time.
+  [["drums"], ["bass"], ["other"]],
+  // Without a beat.
+  [["other"], ["vocals"], ["other"]],
 ];
 
 export interface ConjureSlot {
@@ -36,6 +52,15 @@ interface Candidate {
   stemName: StemName;
   key: string | null;
   bpm: number | undefined;
+}
+
+function shuffle<T>(xs: T[]): T[] {
+  const a = [...xs];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
 }
 
 /** Cached key/BPM for one stem, falling back to the whole-track figures. */
@@ -71,7 +96,8 @@ export function buildConjureSlots(
 
   // One pool per role slot. A stem explicitly measured as silent is dropped; one that has
   // never been checked stays in, because absence of evidence is not evidence here.
-  const pools: Candidate[][] = ROLE_SLOTS.map((roles) => {
+  const shape = ROLE_SHAPES[Math.floor(Math.random() * ROLE_SHAPES.length)];
+  const pools: Candidate[][] = shape.map((roles) => {
     const out: Candidate[] = [];
     for (const id of inLibrary) {
       const meta = metaById.get(id);
@@ -85,6 +111,19 @@ export function buildConjureSlots(
     return out;
   });
   if (pools.some((p) => p.length === 0)) return null;
+
+  /**
+   * Measurement breaks ties; it does not decide who gets to play.
+   *
+   * This used to drop every unmeasured stem from the pool. Most of the library has never
+   * been loaded, so the pool collapsed to the few tracks that had — and Conjure returned
+   * the same two or three records on every press, which is worse than the shuffle it
+   * replaced. A stem nobody has analysed is an unknown, not a reject.
+   *
+   * So the whole library competes, and `pairCost` already prices the unknown as a middling
+   * penalty: a measured stem that genuinely fits wins, a measured stem that clashes loses to
+   * an unknown, and nothing is excluded for never having been played.
+   */
 
   /**
    * Search from a seeded first pick rather than exhaustively.
@@ -101,7 +140,15 @@ export function buildConjureSlots(
   for (const pool of pools.slice(1)) {
     let best: Candidate | null = null;
     let bestCost = Infinity;
-    for (const cand of pool) {
+    /**
+     * Shuffled, so ties break differently each press.
+     *
+     * Most of the library has no measured key or tempo, so most candidates score exactly the
+     * same middling penalty — and a strict `<` keeps whichever came first, which is library
+     * order. That is why the same two records kept coming back: not because they fit best,
+     * but because they sort first among equals.
+     */
+    for (const cand of shuffle(pool)) {
       // One record contributing two stems defeats the point of combining different records.
       if (chosen.some((c) => c.trackId === cand.trackId)) continue;
       const cost = chosen.reduce((sum, c) => sum + pairCost(c, cand), 0);

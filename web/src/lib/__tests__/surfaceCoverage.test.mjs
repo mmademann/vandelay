@@ -139,7 +139,7 @@ section("2. every persisted property is in MultiSlotSavedSettings (refresh)");
 section("3. EVERY saveSlotSettings call site writes EVERY saved property");
 {
   const sites = [...callBodies(multiPage, "saveSlotSettings"), ...callBodies(slotStrip, "saveSlotSettings")];
-  ok("found the expected number of call sites (5)", sites.length === 5, `found ${sites.length}`);
+  ok("found the expected number of call sites (6)", sites.length === 6, `found ${sites.length}`);
   for (const site of sites) {
     const missing = PROPERTIES.filter((p) => p.saved)
       .map((p) => (typeof p.saved === "string" ? p.saved : p.name))
@@ -869,19 +869,50 @@ section("12r. Conjure decides, it does not shuffle");
   ok("an unknown key or tempo is a penalty, not a free pass",
      /kd === null \? 3 : kd/.test(conjure) && /: 2;/.test(conjure),
      "scoring absence as zero made unanalysed stems win every time — the opposite of informed");
-  ok("three slots, one per role, and never two from one record",
-     /const ROLE_SLOTS: StemName\[\]\[\] = \[/.test(conjure)
+  ok("three slots, one role each, and never two from one record",
+     /const ROLE_SHAPES: StemName\[\]\[\]\[\] = \[/.test(conjure)
        && /chosen\.some\(\(c\) => c\.trackId === cand\.trackId\)/.test(conjure),
      "a rack of three stems off one track is not a combination");
+  ok("a rack can come out without drums",
+     /\[\["other"\], \["vocals"\], \["other"\]\]/.test(conjure),
+     "with only drums-led shapes there is no press that reaches a drumless rack");
+  ok("the whole library competes; measurement only breaks ties",
+     // Gating entry on cached analysis collapsed the pool to the few tracks that had been
+     // loaded, and Conjure returned the same two records on every press.
+     !/measured\.length > 0 \? measured : pool/.test(conjure)
+       && /for \(const cand of shuffle\(pool\)\)/.test(conjure),
+     "ties are the common case with an unanalysed library, and a strict < keeps library order");
+  ok("a fresh BPM detection is used, not re-read from the ref",
+     /detectedBpm: e\.detectedBpm \?\? detected\.get\(e\.slot\.id\)\?\.bpm/.test(multiPage)
+       && /detectedKey: e\.detectedKey \?\? detected\.get\(e\.slot\.id\)\?\.key/.test(multiPage),
+     "invariant 17: entriesRef is a render behind, so Suggest discarded every slot it had just measured and silently ranked nothing");
+  ok("a bass stem is not in every rack",
+     (conjure.match(/\["bass"\]/g) ?? []).length === 1,
+     "a demucs bass stem is usually sub and little else — one per rack, every time, is a rumble");
   ok("it reads cached metadata rather than decoding the library",
      /const metas = await getAllTrackMeta\(\);/.test(multiPage)
        && /buildConjureSlots\(stemsLibrary, metas, viabilityMapRef\.current\)/.test(multiPage),
      "a library-wide search cannot decode hundreds of stems to find three");
   ok("the setup half waits for the decode, then goes through the normal Suggest path",
-     /if \(!pendingConjureRef\.current\) return;/.test(multiPage)
+     /const want = pendingConjureRef\.current;/.test(multiPage)
        && /if \(entries\.some\(\(e\) => e\.loading \|\| !e\.sourceBuffer\)\) return;/.test(multiPage)
        && /await handlePickSuggestion\(0\);/.test(multiPage),
      "applying the candidate directly would skip the undo snapshot and leave the panel out of step");
+  // Both of these shipped broken and both read as "Conjure only works sometimes".
+  ok("the setup only fires for the rack Conjure asked for",
+     /pendingConjureRef = useRef<string\[\] \| null>/.test(multiPage)
+       && /if \(entries\.length !== want\.length\) return;/.test(multiPage)
+       && /if \(!want\.every\(\(id\) => entries\.some\(\(e\) => e\.slot\.id === id\)\)\) return;/.test(multiPage),
+     "a bare boolean fires against whatever rack is already loaded — press Conjure over a finished rack and it screws THAT one, then the new slots arrive with the flag already spent");
+  ok("the setup does not cancel itself",
+     !/return \(\) => \{ cancelled = true; \};/.test(conjure)
+       && /const stillOurs = \(\) =>/.test(multiPage),
+     "the effect watches `entries` and the setup calls setEntries on its first step, so an effect-cleanup cancel token aborted the run that triggered it — regions, anchors and matching all skipped");
+  ok("the anchor is transposed, and unlinked so the transpose is audible",
+     /async function transposeRack\(\)/.test(multiPage)
+       && /const patch = \{ pitch, linkPitch: false \};/.test(multiPage)
+       && /await transposeRack\(\);/.test(multiPage),
+     "slotPlaybackRate ignores pitch while linkPitch is true, so the key anchor played the record untouched and every matched slave showed a semitone offset it could not sound");
   ok("no key anchor is pre-pinned",
      !/pendingReferenceIdRef\.current = uuids/.test(multiPage),
      "Suggest chooses both anchors; seeding one only constrains the ranking about to run");
@@ -1671,9 +1702,16 @@ section("12aj. one verb for the matching family");
   // the two below do one each, auto-match keeps it that way on its own.
   ok("the one-click button is Match All",
      /⚓ Match All/.test(transport) && !/Lock All/.test(transport));
-  ok("the drift button and toggle match that verb",
+  ok("the drift button and the auto setting match that verb",
      /↻ Re-match \{staleTempoCount\}/.test(transport)
-       && /auto-match \{autoRelock \? "on" : "off"\}/.test(transport));
+       && /Re-match automatically/.test(transport));
+  ok("the whole matching family lives in one menu, except the alert",
+     // Match All, Match Keys, Match Tempos and the auto setting are rows of the Match panel;
+     // Re-match is the only one left in the bar, because it appears only when something
+     // drifted and an alert you have to open a menu to see is not an alert.
+     /checked=\{autoRelock\}/.test(transport)
+       && /onChange=\{onToggleAutoRelock\}/.test(transport)
+       && !/auto-match \{autoRelock/.test(transport));
   ok("and so does the per-slot one",
      /"↻ Re-match Tempo"/.test(slotStrip) && !/"↻ Re-lock Tempo"/.test(slotStrip));
   ok("no user-facing label still says lock",

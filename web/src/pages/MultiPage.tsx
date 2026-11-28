@@ -8,7 +8,7 @@ import { MIDI_DEVICES, matchesPort, readAllPanels, writeAllPanels } from "../lib
 import { readAllPatterns, writeAllPatterns } from "../lib/midiSequencer";
 import { DRY_EFFECTS, type StemName } from "../audio/dubEngine";
 import { sanitizeEffects, EFFECTS_LIMITS } from "../store";
-import { suggestSetups, type SuggestCandidate } from "../lib/suggestSetup";
+import { bestLoop, suggestSetups, type SuggestCandidate } from "../lib/suggestSetup";
 import type { ChopSettings, MultiMasterSettings, MultiSlot, MultiSession, ThrowSettings } from "../lib/multiSettings";
 import { getCachedAudio, putCachedAudio } from "../lib/audioCache";
 import {
@@ -253,8 +253,16 @@ export function MultiPage() {
   const [referenceSlotId, setReferenceSlotId] = useState<string | null>(null);
   /** Slot whose tempo the others stretch to match. Independent of the key anchor. */
   const [tempoAnchorId, setTempoAnchorId] = useState<string | null>(null);
-  /** Result of the last quantize pass, shown in the transport so a skipped slot is visible. */
+  /**
+   * Result of the last quantize pass.
+   *
+   * Still written by every path that quantizes, because the failure cases ("still loading",
+   * "backup failed") are worth keeping. It no longer has a home in the transport: the Match
+   * panel shows whether each dimension is done, on the button that does it, and a second
+   * running commentary beside those ticks was the clutter.
+   */
   const [gridNote, setGridNote] = useState<string | null>(null);
+  void gridNote;
   const [autoRelock, setAutoRelock] = useState<boolean>(loadAutoRelock);
   const autoRelockRef = useRef(autoRelock);
   autoRelockRef.current = autoRelock;
@@ -361,8 +369,15 @@ export function MultiPage() {
   const libraryPromiseRef = useRef<Promise<{ id: string; title: string }[]> | null>(null);
   /** Track ids already retried for a title, so an unnameable track is not chased forever. */
   const titleRetriedRef = useRef<Set<string>>(new Set());
-  /** Set by Conjure between navigating and the slots finishing their decode. */
-  const pendingConjureRef = useRef(false);
+  /**
+   * The slot ids Conjure is waiting on, between navigating and their decode finishing.
+   *
+   * Ids, not a boolean. A boolean fires the setup effect against whatever rack happens to
+   * be loaded and not loading — which, on a second Conjure pressed over a finished first
+   * one, is the OLD rack: it screws that, clears the flag, and the incoming rack arrives to
+   * find nothing waiting for it. That is the whole of "conjure only periodically works".
+   */
+  const pendingConjureRef = useRef<string[] | null>(null);
   const [stemsLibrary, setStemsLibrary] = useState<{ id: string; title: string }[]>([]);
 
   const entriesRef = useRef(entries);
@@ -466,6 +481,37 @@ export function MultiPage() {
     return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tempoAnchorId, anchorEffectiveBpm, entries, masterSettings.masterSpeed]);
+
+  /**
+   * One line saying what is actually matched, for the Match panel.
+   *
+   * Derived from the SAME values the per-slot badges read — `entry.isMatched` and
+   * `tempoOnGrid` — rather than recomputed, because a summary that disagrees with the badges
+   * beside it is worse than no summary.
+   *
+   * The edge cases are the whole point here, and each one reads differently:
+   *  - no anchor set at all: there is nothing to match TO, so say that, not "0 of 2".
+   *  - an anchor set but nothing matched yet: "not matched yet", not a bare zero.
+   *  - slots still decoding: counts would be wrong and then silently change, so say loading.
+   *  - a slot drifted after matching: stale, which is neither matched nor unmatched.
+   * The anchor itself is excluded from every count — it is the thing being matched to.
+   */
+  const matchStatus = useMemo(() => {
+    const loaded = entries.filter((e) => !e.loading);
+    const loading = entries.length - loaded.length;
+    const keyFollowers = loaded.filter((e) => e.slot.id !== referenceSlotId);
+    const tempoFollowers = loaded.filter((e) => e.slot.id !== tempoAnchorId);
+    return {
+      loading,
+      hasKeyAnchor: Boolean(referenceSlotId),
+      hasTempoAnchor: Boolean(tempoAnchorId),
+      keyTotal: keyFollowers.length,
+      keyMatched: keyFollowers.filter((e) => e.isMatched).length,
+      tempoTotal: tempoFollowers.length,
+      tempoMatched: tempoFollowers.filter((e) => tempoOnGrid.has(e.slot.id)).length,
+      tempoStale: tempoFollowers.filter((e) => staleTempoIds.has(e.slot.id)).length,
+    };
+  }, [entries, referenceSlotId, tempoAnchorId, tempoOnGrid, staleTempoIds]);
 
   const staleTempoIdsRef = useRef<Set<string>>(new Set());
   staleTempoIdsRef.current = staleTempoIds;
@@ -2009,8 +2055,9 @@ export function MultiPage() {
     if (!slots) { setSuggestNote("need more separated tracks"); return; }
     // A conjured rack is not the previously loaded session, so drop the label.
     setActiveSessionName(null);
-    const param = slots.map((s) => `${crypto.randomUUID()}:${s.trackId}:${s.stemName}`).join(",");
-    pendingConjureRef.current = true;
+    const ids = slots.map(() => crypto.randomUUID());
+    const param = slots.map((s, i) => `${ids[i]}:${s.trackId}:${s.stemName}`).join(",");
+    pendingConjureRef.current = ids;
     navigate(`/?slots=${param}`);
   }
 
@@ -2366,10 +2413,23 @@ export function MultiPage() {
   async function handleComputeSuggestions() {
     const loaded = entriesRef.current.filter((e) => !e.loading && e.sourceBuffer);
     if (loaded.length < 2) { setSuggestNote("needs at least two loaded slots"); return; }
+    /**
+     * Detect what is missing, and KEEP the answers.
+     *
+     * `redetectFromLoop` sets state; `entriesRef.current` only catches up on the next render
+     * (invariant 17). Reading the ref straight afterwards — even behind a `setTimeout(0)` —
+     * gave back the same undefined BPMs that had just been measured, so `suggestSetups`
+     * discarded every slot as unusable and returned nothing. Suggest silently did nothing,
+     * and so did Conjure, which ends by asking Suggest for a ranking.
+     */
+    const detected = new Map<string, { key: string | null; bpm: number | undefined }>();
     const missing = loaded.filter((e) => !e.detectedBpm);
     if (missing.length > 0) {
       setSuggestNote("analysing…");
-      for (const e of missing) await redetectFromLoop(e.slot.id);
+      for (const e of missing) {
+        const got = await redetectFromLoop(e.slot.id);
+        if (got) detected.set(e.slot.id, got);
+      }
       await new Promise((r) => setTimeout(r, 0));
     }
     const fresh = entriesRef.current.filter((e) => !e.loading && e.sourceBuffer);
@@ -2377,8 +2437,8 @@ export function MultiPage() {
       fresh.map((e) => ({
         id: e.slot.id,
         sourceBuffer: e.sourceBuffer,
-        detectedKey: e.detectedKey,
-        detectedBpm: e.detectedBpm,
+        detectedKey: e.detectedKey ?? detected.get(e.slot.id)?.key,
+        detectedBpm: e.detectedBpm ?? detected.get(e.slot.id)?.bpm,
         loopStart: e.slot.loopStart / (e.stretch || 1),
         loopEnd: e.slot.loopEnd / (e.stretch || 1),
         stemName: e.slot.stemName,
@@ -2403,19 +2463,269 @@ export function MultiPage() {
    * note, same index — and the panel beside it can step through the rest of the ranking.
    */
   useEffect(() => {
-    if (!pendingConjureRef.current) return;
-    if (entries.length === 0) return;
+    const want = pendingConjureRef.current;
+    if (!want) return;
+    // Exactly the rack Conjure asked for, fully decoded. Anything else is the rack that was
+    // already on screen, or this one half-loaded.
+    if (entries.length !== want.length) return;
+    if (!want.every((id) => entries.some((e) => e.slot.id === id))) return;
     if (entries.some((e) => e.loading || !e.sourceBuffer)) return;
-    pendingConjureRef.current = false;
-    let cancelled = false;
+    pendingConjureRef.current = null;
+
+    /**
+     * Still the rack we started on?
+     *
+     * This replaces a `cancelled` flag set from the effect's own cleanup, which was the
+     * second half of the intermittency: this effect watches `entries`, and the setup below
+     * calls `setEntries` on its very first step. So the run cancelled *itself* — the
+     * cleanup fired, `cancelled` went true, and everything after the first yield (regions,
+     * anchors, matching, the second tone pass) was skipped. Whether any of it survived came
+     * down to how React happened to batch that commit, which is exactly the "sometimes it
+     * works" the user saw. Identity of the slots is what actually matters here, and that
+     * does not change when their values do.
+     */
+    const stillOurs = () =>
+      entriesRef.current.length === want.length
+      && want.every((id) => entriesRef.current.some((e) => e.slot.id === id));
+
     void (async () => {
-      await handleComputeSuggestions();
-      if (cancelled || suggestionsRef.current.length === 0) return;
-      await handlePickSuggestion(0);
+      /**
+       * Slow it and screw it FIRST, then try to arrange it.
+       *
+       * These two need no analysis — master speed is a number and the effects are knob
+       * values — while everything else depends on a detected tempo that a freshly separated
+       * stem often does not have. They used to run last, behind the ranking and behind
+       * Match All, so when either of those returned nothing or stalled the rack came out
+       * completely untouched: not slowed, not screwed, no anchors, no regions. Four broken
+       * outcomes from one dependency that none of them actually had.
+       *
+       * Master speed cannot break a match — it scales every slot by the same ratio — and
+       * the effects are rewritten after matching below, so neither ordering is lost.
+       */
+      const SLOWED = [0.58, 0.62, 0.68, 0.72];
+      handleMasterSpeedChange(SLOWED[Math.floor(Math.random() * SLOWED.length)]);
+      await new Promise((r) => setTimeout(r, 0));
+      if (!stillOurs()) return;
+      screwTheRack();
+      await new Promise((r) => setTimeout(r, 0));
+      if (!stillOurs()) return;
+
+      /**
+       * Now arrange it: regions, anchors, and the match itself.
+       *
+       * Bounded, because this is the half that can stall — `handleLockAll` waits on tempo
+       * detection and a stretch per slot, and a stem whose tempo cannot be read leaves it
+       * waiting with nothing to report. A rack that is slowed and screwed but unmatched is a
+       * usable rack; one that never returns is not.
+       */
+      let arrangeDone = false;
+      const settle = () => { arrangeDone = true; };
+      const arrange = (async () => {
+        await handleComputeSuggestions();
+        if (!stillOurs()) return;
+        if (suggestionsRef.current.length > 0) await handlePickSuggestion(0);
+        else await conjureWithoutRanking();
+      })().then(settle, settle);
+      await Promise.race([
+        arrange,
+        new Promise((r) => setTimeout(r, 90000)),
+      ]);
+      if (!stillOurs()) return;
+
+      /**
+       * Drop the whole rack into a new key — including the anchor.
+       *
+       * Everything above leaves the key anchor at Pitch 0 and Speed 1.00, because it is the
+       * thing the others are measured against, so a conjured rack came out with its loudest
+       * stem playing exactly as it does on the record. Transposing the anchor and matching
+       * again moves every slot by the same interval, so the rack stays in tune with itself
+       * and none of it is the original any more.
+       *
+       * After the arrange, not before: it changes the heard tempo (pitch drives rate once
+       * unlinked), so the tempo pass has to run again on top of it, which `handleLockAll`
+       * does in the only order that holds.
+       */
+      /**
+       * Only once the arrange has actually finished — never alongside it.
+       *
+       * The bound above is a stall guard, not a cue to carry on: `applySuggestion` writes
+       * its tone as its LAST step, so a transpose running next to an overrunning arrange
+       * had its effects overwritten by a pass that was supposed to be done. The rack came
+       * out at Suggest's conservative 28% reverb and 32% delay — the exact symptom of
+       * "conjure didn't screw anything" — while every individual piece had run correctly.
+       * A rack that is slowed and screwed but untransposed beats two writers on one rack.
+       */
+      if (!arrangeDone) return;
+      await transposeRack();
+      if (!stillOurs()) return;
+
+      // Matching rewrites effects on the slots it touches, so the tone goes on again after.
+      await new Promise((r) => setTimeout(r, 0));
+      if (stillOurs()) screwTheRack();
     })();
-    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entries]);
+
+  /**
+   * Set the rack up when Suggest has nothing to say.
+   *
+   * Everything here works from the audio alone: which stem should hold the beat is a
+   * question about what kind of stem it is, and the loop regions come from `bestLoop`, which
+   * falls back to the whole track when it has no tempo rather than refusing.
+   *
+   * Then Match All, in the one order that holds — keys write Speed, tempo matching reads it.
+   * With no detected keys it copies Speed and leaves pitch alone, which is the honest
+   * outcome: there is nothing to transpose to.
+   */
+  async function conjureWithoutRanking() {
+    const loaded = entriesRef.current.filter((e) => !e.loading && e.sourceBuffer);
+    if (loaded.length < 2) return;
+
+    // Drums hold a beat best; a pitched stem defines a key best. Falls back to any slot.
+    const tempoAnchor = loaded.find((e) => e.slot.stemName === "drums")
+      ?? loaded.find((e) => e.slot.stemName === "bass") ?? loaded[0];
+    const keyAnchor = loaded.find((e) => e.slot.id !== tempoAnchor.slot.id
+      && (e.slot.stemName === "vocals" || e.slot.stemName === "other"))
+      ?? loaded.find((e) => e.slot.id !== tempoAnchor.slot.id) ?? loaded[0];
+
+    for (const e of loaded) {
+      // `bestLoop` hands back the whole track when it has no tempo, which is exactly the
+      // "no region selected" everyone saw. Essentia often reads nothing on a freshly
+      // separated stem, but the onset autocorrelation in `sourceBpm` reads something on
+      // almost anything — it is the same fallback stale detection already relies on.
+      const bpm = e.detectedBpm ?? sourceBpm(e.sourceBuffer!);
+      const loop = bestLoop(e.sourceBuffer!, bpm);
+      if (!(loop.end > loop.start)) continue;
+      const patch = { loopStart: loop.start, loopEnd: loop.end };
+      multiEngine.updateSlot(e.slot.id, patch);
+      setEntries((prev) =>
+        prev.map((x) => (x.slot.id === e.slot.id ? { ...x, slot: { ...x.slot, ...patch } } : x)),
+      );
+    }
+
+    setReferenceSlotId(keyAnchor.slot.id);
+    referenceSlotIdRef.current = keyAnchor.slot.id;
+    setTempoAnchorId(tempoAnchor.slot.id);
+    tempoAnchorIdRef.current = tempoAnchor.slot.id;
+    await new Promise((r) => setTimeout(r, 0));
+    await handleLockAll();
+  }
+
+  /**
+   * The last thing Conjure does: push the rack somewhere it would not get to on its own.
+   *
+   * Suggest's flavours are deliberately conservative — it is ranking fit, and a ranking that
+   * mangles the audio is not ranking fit any more. Conjure is not ranking anything by this
+   * point, so it is free to go further, and "matched and slowed" on its own still sounds
+   * like the records with the tape dragging. This is the part that makes it sound handled.
+   *
+   * Written AFTER matching, for the same reason applySuggestion writes tone last: matching
+   * rewrites effects on the slots it touches. And only effects — no speed, pitch or loop
+   * bounds — because those three are what the matching just decided, and moving them here
+   * would quietly undo it.
+   *
+   * Each slot gets its own roll, so the three do not come out as one sound with three
+   * sources. The anchor takes the lightest hand: it is the thing the others are locked to,
+   * and burying it leaves the rack with nothing to hold on to.
+   */
+  /**
+   * Move the key anchor off its own key, then drag the rack after it.
+   *
+   * The complaint this answers: a conjured rack left its key anchor at Pitch 0 and Speed
+   * 1.00, so the stem you hear most is the record, untouched. Matching cannot fix that on
+   * its own — it exists to make the others agree with the anchor, and the anchor agrees
+   * with itself for free.
+   *
+   * `linkPitch: false` is the load-bearing half. With it on, `slotPlaybackRate` ignores
+   * `pitch` entirely, so writing a pitch here would change the number under the dial and
+   * nothing else — which is also why a key-matched slave can show `+3st` and sound
+   * untransposed. Unlinking is copied to every slave by `matchSlotToReference`, so one
+   * write makes the whole rack's pitch audible.
+   *
+   * Mostly down, because this is slowed music and a rack pitched up sounds like a mistake.
+   */
+  async function transposeRack() {
+    const refId = referenceSlotIdRef.current;
+    const entry = entriesRef.current.find((e) => e.slot.id === refId);
+    if (!refId || !entry) return;
+
+    const choices = [-5, -4, -4, -3, -3, -2, 2, 3];
+    const pitch = choices[Math.floor(Math.random() * choices.length)];
+    const patch = { pitch, linkPitch: false };
+    multiEngine.updateSlot(refId, patch);
+    setEntries((prev) =>
+      prev.map((e) => {
+        if (e.slot.id !== refId) return e;
+        const s = { ...e.slot, ...patch };
+        const dur = e.buffer?.duration ?? 1;
+        saveSlotSettings(s.id, {
+          speed: s.speed, pitch: s.pitch, linkPitch: s.linkPitch,
+          gain: s.gain, muted: s.muted, soloed: s.soloed, effects: s.effects,
+          loopStartFrac: s.loopStart / dur, loopEndFrac: s.loopEnd / dur,
+          isMatched: e.isMatched, matchedBasePitch: e.matchedBasePitch,
+          bypassMasterSpeed: s.bypassMasterSpeed,
+          pitchInterval: e.pitchInterval,
+          stretch: e.stretch,
+          tempoRelation: e.tempoRelation,
+          phase: s.phase,
+        });
+        return { ...e, slot: s };
+      }),
+    );
+    // Commit before matching: `matchSlotToReference` reads the anchor's pitch off
+    // entriesRef, which is a render behind the write above (invariant 17).
+    await new Promise((r) => setTimeout(r, 0));
+    // Keys then tempos — unlinking pitch changes the heard tempo, so the grid has to be
+    // rebuilt on top of the new rate, not before it.
+    await handleLockAll();
+  }
+
+  function screwTheRack() {
+    const pick = <T,>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)];
+    const between = (lo: number, hi: number) => lo + Math.random() * (hi - lo);
+    const anchors = new Set([referenceSlotIdRef.current, tempoAnchorIdRef.current]);
+
+    for (const e of entriesRef.current) {
+      const isAnchor = anchors.has(e.slot.id);
+      const heavy = !isAnchor && Math.random() < 0.6;
+      const effects = {
+        ...e.slot.effects,
+        // Space, always. A dry conjured rack is the one outcome nobody asked for.
+        reverbWet: isAnchor ? between(0.4, 0.6) : between(0.55, 0.9),
+        reverbDecay: isAnchor ? between(4, 7) : between(5.5, 10),
+        // Echo on every slot, deeper on the ones that are not holding the grid. This used
+        // to be a 60% roll per slot, so a three-slot rack could land on no echo at all —
+        // and "conjured" with a dry delay knob reads as the feature not having run.
+        delayWet: heavy ? between(0.5, 0.75) : between(0.28, 0.45),
+        delayFeedback: heavy ? between(0.4, 0.62) : between(0.25, 0.4),
+        // A delay with no time set is inaudible however wet it is. An eighth of the slot's
+        // own bar is the safe default when no grid has been worked out yet; the delay
+        // re-sync moves it onto the anchor's grid as soon as there is one.
+        delayTime: e.slot.effects.delayTime > 0.001
+          ? e.slot.effects.delayTime
+          : Math.min(1.5, 60 / (e.detectedBpm ?? sourceBpm(e.sourceBuffer!) ?? 100) * pick([0.5, 0.75, 1])),
+        // Tape grime. Still lighter on the anchor, but no longer near-clean — the anchor
+        // coming out sounding like the record is the thing that reads as "it did nothing".
+        grit: isAnchor ? between(0.2, 0.38) : between(0.3, 0.6),
+        bassBoost: e.slot.effects.bassBoost + pick(isAnchor ? [0, 2] : [0, 2, 3, 4]),
+        // A closed-down sweep is the single move that most makes a stem unrecognisable, so
+        // it stays a roll rather than going on everything — the anchor just gets a quieter
+        // one, and a gentler ceiling, instead of being exempt.
+        ...(Math.random() < (isAnchor ? 0.3 : 0.5)
+          ? { sweepFreq: isAnchor ? between(2000, 6000) : between(700, 3500),
+              sweepRes: between(2, isAnchor ? 5 : 7) }
+          : {}),
+        ...(Math.random() < (isAnchor ? 0.25 : 0.4)
+          ? { phaserWet: between(0.2, isAnchor ? 0.35 : 0.5) } : {}),
+        ...(Math.random() < (isAnchor ? 0.25 : 0.4)
+          ? { chorusWet: between(0.2, isAnchor ? 0.3 : 0.45) } : {}),
+      };
+      multiEngine.updateSlot(e.slot.id, { effects });
+      setEntries((prev) =>
+        prev.map((x) => (x.slot.id === e.slot.id ? { ...x, slot: { ...x.slot, effects } } : x)),
+      );
+    }
+  }
 
   /** Apply one proposal by index, snapshotting the user's own rack the first time. */
   async function handlePickSuggestion(i: number) {
@@ -2860,6 +3170,7 @@ export function MultiPage() {
           onDeleteVersion={handleDeleteVersion}
           slotsLoading={entries.some((e) => e.loading)}
           staleTempoCount={staleTempoIds.size}
+          matchStatus={matchStatus}
           onRelockStale={() => { void handleRelockStale(); }}
           autoRelock={autoRelock}
           onToggleAutoRelock={() => {
@@ -2867,8 +3178,6 @@ export function MultiPage() {
             setAutoRelock(next);
             saveAutoRelock(next);
           }}
-          gridNote={gridNote}
-          onDismissGridNote={() => setGridNote(null)}
           tempoAnchorId={tempoAnchorId}
           onRandomSession={handleConjure}
           randomDisabled={stemsLibrary.length < 2}
