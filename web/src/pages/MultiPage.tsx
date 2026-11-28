@@ -2828,7 +2828,12 @@ export function MultiPage() {
         // Tape grime. Still lighter on the anchor, but no longer near-clean — the anchor
         // coming out sounding like the record is the thing that reads as "it did nothing".
         grit: isAnchor ? between(0.2, 0.38) : between(0.3, 0.6),
-        bassBoost: e.slot.effects.bassBoost + pick(isAnchor ? [0, 2] : [0, 2, 3, 4]),
+        // SET, not add. Every other knob here is written outright and this one alone read
+        // its own current value and piled onto it — and the screw runs twice per conjure,
+        // once before the arrange and once after, so a single press stacked two helpings and
+        // a rack that had been conjured before started from whatever the last press left.
+        // The limit is ±20dB, so nothing clamped it; it just grew.
+        bassBoost: pick(isAnchor ? [0, 2] : [0, 2, 3, 4]),
         // A closed-down sweep is the single move that most makes a stem unrecognisable, so
         // it stays a roll rather than going on everything — the anchor just gets a quieter
         // one, and a gentler ceiling, instead of being exempt.

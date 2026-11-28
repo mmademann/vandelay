@@ -934,6 +934,12 @@ section("12r. Conjure decides, it does not shuffle");
      "computeIsMatched compares pitch against that baseline, so leaving it put drops the MATCHED badge off a rack that is still matched");
   // Four passes, each committing to React, so the rack visibly rewrites itself several
   // times. Every "conjure is broken" report in this area was a screenshot taken mid-pass.
+  // The screw runs twice per conjure, so any knob that reads its own value and adds to it
+  // compounds — bassBoost did exactly that and walked up several dB a press, with a 20dB
+  // limit far too high to catch it.
+  ok("the screw sets its knobs rather than adding to them",
+     !/bassBoost: e\.slot\.effects\.bassBoost \+/.test(multiPage),
+     "two passes per press plus whatever the last press left is not a roll, it is a ratchet");
   ok("the rack is covered while Conjure is still writing it",
      /const \[conjureStage, setConjureStage\] = useState<string \| null>\(null\);/.test(multiPage)
        && /\{conjureStage && \(/.test(multiPage),
