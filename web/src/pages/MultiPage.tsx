@@ -3414,7 +3414,7 @@ export function MultiPage() {
           <div className="flex flex-col items-center gap-3">
             {/* The character itself, not an escape: a JSX text child is literal text, so
                 `\u2726` renders as those six characters rather than the star. */}
-            <span className="text-2xl text-accent animate-pulse">\u2726</span>
+            <span className="text-2xl text-accent animate-pulse">✦</span>
             <span className="text-xs font-semibold uppercase tracking-[0.2em] text-foreground/70">Conjuring</span>
             <span className="text-[11px] text-foreground/48">{conjureStage}</span>
           </div>
