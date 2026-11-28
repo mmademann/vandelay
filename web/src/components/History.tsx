@@ -180,8 +180,8 @@ export function History({
   if (mode === "mix-add" && visible.length === 0) {
     return (
       <div className={cn("flex flex-col gap-2", className)}>
-        <div className="shrink-0 text-xs uppercase tracking-wide text-foreground/60">Recent</div>
-        <div className="rounded-md border border-border bg-muted/30 px-2 py-3 text-xs text-foreground/50">
+        <div className="shrink-0 text-xs uppercase tracking-wide text-foreground/78">Recent</div>
+        <div className="rounded-md border border-border bg-muted/30 px-2 py-3 text-xs text-foreground/70">
           All recent tracks are in the mix.
         </div>
       </div>
@@ -189,7 +189,7 @@ export function History({
   }
 
   const list = visible.length === 0 && q ? (
-    <div className="rounded-md border border-border bg-muted/30 px-2 py-3 text-xs text-foreground/50">
+    <div className="rounded-md border border-border bg-muted/30 px-2 py-3 text-xs text-foreground/70">
       No results for "{query.trim()}".
     </div>
   ) : (
@@ -214,16 +214,16 @@ export function History({
           >
             <div className="min-w-0 flex-1">
               <div className="truncate text-foreground">{e.title}</div>
-              <div className="text-[10px] text-foreground/50 tabular-nums">
+              <div className="text-[10px] text-foreground/70 tabular-nums">
                 {formatTime(e.duration)} · {timeAgo(e.addedAt)}
               </div>
             </div>
-            {loadingId === e.id && <Spinner className="shrink-0 text-foreground/60" />}
+            {loadingId === e.id && <Spinner className="shrink-0 text-foreground/78" />}
           </button>
           <button
             type="button"
             onClick={(ev) => handleRemove(e.id, ev)}
-            className="absolute right-1 top-1/2 -translate-y-1/2 rounded px-1.5 py-0.5 text-xs text-foreground/40 opacity-0 transition hover:bg-muted hover:text-foreground/80 group-hover:opacity-100"
+            className="absolute right-1 top-1/2 -translate-y-1/2 rounded px-1.5 py-0.5 text-xs text-foreground/60 opacity-0 transition hover:bg-muted hover:text-foreground/92 group-hover:opacity-100"
             aria-label="Remove from history"
           >
             ✕
@@ -236,7 +236,7 @@ export function History({
   return (
     <div className={cn("flex flex-col gap-2", scrollable && "min-h-0", className)}>
       <div className="flex shrink-0 flex-col gap-1.5">
-        <div className="text-xs uppercase tracking-wide text-foreground/60">Recent</div>
+        <div className="text-xs uppercase tracking-wide text-foreground/78">Recent</div>
         {entries.length > 4 && (
           <input
             type="search"

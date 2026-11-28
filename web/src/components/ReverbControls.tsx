@@ -17,7 +17,7 @@ interface ReverbControlsProps {
 export function ReverbControls({ effects, onChange, labelClassName }: ReverbControlsProps) {
   const reverbType = resolveReverbType(effects);
   const labelClass = cn(
-    "text-xs uppercase tracking-wide text-foreground/60",
+    "text-xs uppercase tracking-wide text-foreground/78",
     labelClassName,
   );
 
@@ -35,14 +35,14 @@ export function ReverbControls({ effects, onChange, labelClassName }: ReverbCont
                 "rounded-md px-3 py-1 text-xs transition",
                 reverbType === t.value
                   ? "bg-accent text-black"
-                  : "bg-muted text-foreground/60 hover:bg-muted/80",
+                  : "bg-muted text-foreground/78 hover:bg-muted/80",
               )}
             >
               {t.label}
             </button>
           ))}
         </div>
-        <p className="text-[10px] text-foreground/40">
+        <p className="text-[10px] text-foreground/60">
           {reverbType === "convolution"
             ? "Hall uses an impulse-response reverb (closer to classic slowed+reverb)."
             : "Synth is the original Tone.js algorithmic reverb with adjustable decay."}

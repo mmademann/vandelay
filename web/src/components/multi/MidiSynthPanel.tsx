@@ -392,7 +392,7 @@ export function MidiSynthPanel({
             "h-[62px] w-[62px] shrink-0 rounded text-[10px] font-bold uppercase leading-tight tracking-wide transition",
             v >= 64
               ? "bg-accent/20 text-accent ring-1 ring-accent/40"
-              : "bg-muted/60 text-foreground/40 hover:text-foreground",
+              : "bg-muted/60 text-foreground/60 hover:text-foreground",
           )}
         >
           {p.label}
@@ -419,7 +419,7 @@ export function MidiSynthPanel({
   }
 
   return (
-    <div className="flex flex-col gap-3 rounded-md border border-border/40 bg-muted/20 p-3">
+    <div className="flex flex-col gap-3 rounded-md border border-border/55 bg-muted/20 p-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <span className="text-[10px] font-semibold uppercase tracking-widest text-accent">{device.name}</span>
 
@@ -432,7 +432,7 @@ export function MidiSynthPanel({
           {ports.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
 
-        <span className="text-[10px] uppercase tracking-widest text-foreground/35">Channel</span>
+        <span className="text-[10px] uppercase tracking-widest text-foreground/54">Channel</span>
         <select
           value={channel}
           onChange={(e) => setChannel(Number(e.target.value))}
@@ -447,12 +447,12 @@ export function MidiSynthPanel({
 
         <button type="button" onClick={testNote} disabled={!live}
           title="Send a single note. If you hear nothing, the channel above is wrong."
-          className="rounded bg-muted/80 px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-foreground/50 transition hover:text-foreground disabled:opacity-30">
+          className="rounded bg-muted/80 px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-foreground/70 transition hover:text-foreground disabled:opacity-30">
           Test note
         </button>
 
         {!live && (
-          <span className="text-[10px] text-foreground/35">
+          <span className="text-[10px] text-foreground/54">
             {!enabled ? "Turn on ♪ Clock to send" : "Pick the MIDI output above"}
           </span>
         )}
@@ -461,21 +461,21 @@ export function MidiSynthPanel({
 
         <button type="button" onClick={sendAll} disabled={!live}
           title="Send every value below to the synth. Do this after powering it on — it has no idea what the app is showing until something moves."
-          className="rounded bg-muted/80 px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-foreground/50 transition hover:text-foreground disabled:opacity-30">
+          className="rounded bg-muted/80 px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-foreground/70 transition hover:text-foreground disabled:opacity-30">
           Push all
         </button>
         <button type="button" onClick={reset}
-          className="rounded px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-foreground/35 transition hover:text-foreground">
+          className="rounded px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-foreground/54 transition hover:text-foreground">
           ↺ Reset
         </button>
         <button type="button" onClick={onClose}
-          className="px-1 text-sm leading-none text-foreground/30 transition hover:text-foreground/70">✕</button>
+          className="px-1 text-sm leading-none text-foreground/48 transition hover:text-foreground/86">✕</button>
       </div>
 
       {/* Bassline first, knobs second: the line is what you are writing, the knobs are how
           it sounds. Collapsed until switched on, so the panel stays a tone editor for
           anyone who only wants to turn the filter. */}
-      <div className="flex flex-col gap-2 rounded border border-border/30 bg-background/30 p-2">
+      <div className="flex flex-col gap-2 rounded border border-border/45 bg-background/30 p-2">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <button
             type="button"
@@ -486,13 +486,13 @@ export function MidiSynthPanel({
               : "No MIDI output — pick one above"}
             className={cn(
               "rounded px-2 py-1 text-[11px] font-bold uppercase tracking-wide transition disabled:opacity-30",
-              seqOn ? "bg-accent/25 text-accent ring-1 ring-accent/40" : "bg-muted/70 text-foreground/50 hover:text-foreground",
+              seqOn ? "bg-accent/25 text-accent ring-1 ring-accent/40" : "bg-muted/70 text-foreground/70 hover:text-foreground",
             )}
           >
             {seqOn ? "■ Stop bass" : "▶ Play bass"}
           </button>
 
-          <span className="text-[10px] uppercase tracking-widest text-foreground/35">Key</span>
+          <span className="text-[10px] uppercase tracking-widest text-foreground/54">Key</span>
           <select
             value={pattern.root ?? ""}
             onChange={(e) => setPattern((p) => ({ ...p, root: e.target.value === "" ? null : Number(e.target.value) }))}
@@ -506,7 +506,7 @@ export function MidiSynthPanel({
             {NOTE_NAMES.map((n, i) => <option key={n} value={i}>{n}</option>)}
           </select>
 
-          <span className="text-[10px] uppercase tracking-widest text-foreground/35">Octave</span>
+          <span className="text-[10px] uppercase tracking-widest text-foreground/54">Octave</span>
           <div className="flex gap-1">
             {[1, 2, 3].map((o) => (
               <button
@@ -517,7 +517,7 @@ export function MidiSynthPanel({
                   "rounded px-2 py-1 text-[11px] font-bold tabular-nums transition",
                   pattern.octave === o
                     ? "bg-accent/20 text-accent ring-1 ring-accent/40"
-                    : "bg-muted/60 text-foreground/40 hover:text-foreground",
+                    : "bg-muted/60 text-foreground/60 hover:text-foreground",
                 )}
               >
                 {o === 1 ? "Deep" : o === 2 ? "Bass" : "Mid"}
@@ -534,7 +534,7 @@ export function MidiSynthPanel({
                 "rounded px-2 py-1 text-[10px] font-bold uppercase tracking-wide transition",
                 autoTune
                   ? "bg-accent/20 text-accent ring-1 ring-accent/40"
-                  : "bg-muted/60 text-foreground/40 hover:text-foreground",
+                  : "bg-muted/60 text-foreground/60 hover:text-foreground",
               )}
             >
               In tune {heardCents > 0 ? "+" : "\u2212"}{Math.abs(heardCents)}&cent;
@@ -553,7 +553,7 @@ export function MidiSynthPanel({
 
       {delay && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <span className="text-[10px] font-semibold uppercase tracking-widest text-foreground/35">Echo</span>
+          <span className="text-[10px] font-semibold uppercase tracking-widest text-foreground/54">Echo</span>
           <select
             value={delayBeats ?? ""}
             onChange={(e) => setDelayBeats(e.target.value === "" ? null : Number(e.target.value))}
@@ -572,7 +572,7 @@ export function MidiSynthPanel({
           </select>
 
           {delayBeats !== null && (
-            <label className="flex items-center gap-1.5 text-[10px] uppercase tracking-widest text-foreground/35">
+            <label className="flex items-center gap-1.5 text-[10px] uppercase tracking-widest text-foreground/54">
               Longest
               <input
                 type="number"
@@ -589,7 +589,7 @@ export function MidiSynthPanel({
           )}
 
           {delayBeats !== null && (
-            <span className="text-[10px] text-foreground/30">
+            <span className="text-[10px] text-foreground/48">
               If the echoes sit just off the beat, nudge Longest until they lock — it is a
               guess, and it is the only one.
             </span>
@@ -599,7 +599,7 @@ export function MidiSynthPanel({
 
       {device.presets && device.presets.length > 0 && (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
-          <span className="w-16 shrink-0 text-right text-[10px] font-semibold uppercase tracking-widest text-foreground/35">
+          <span className="w-16 shrink-0 text-right text-[10px] font-semibold uppercase tracking-widest text-foreground/54">
             Sound
           </span>
           {device.presets.map((p) => (
@@ -612,13 +612,13 @@ export function MidiSynthPanel({
                 "rounded px-2 py-1 text-[11px] font-bold transition",
                 activeSound === p.name
                   ? "bg-accent/20 text-accent ring-1 ring-accent/40"
-                  : "bg-muted/60 text-foreground/50 hover:bg-muted hover:text-foreground",
+                  : "bg-muted/60 text-foreground/70 hover:bg-muted hover:text-foreground",
               )}
             >
               {p.name}
             </button>
           ))}
-          <span className="text-[10px] text-foreground/30">
+          <span className="text-[10px] text-foreground/48">
             Volume is the knob on the box &mdash; no MIDI reaches it.
           </span>
         </div>
@@ -628,7 +628,7 @@ export function MidiSynthPanel({
         {groups.map(([name, params], i) => (
           <div key={i} className="flex flex-wrap items-start gap-x-3 gap-y-2">
             {name && (
-              <span className="w-16 shrink-0 pt-4 text-right text-[10px] font-semibold uppercase tracking-widest text-foreground/30">
+              <span className="w-16 shrink-0 pt-4 text-right text-[10px] font-semibold uppercase tracking-widest text-foreground/48">
                 {name}
               </span>
             )}

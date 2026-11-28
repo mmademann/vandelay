@@ -128,10 +128,10 @@ export function DrumStrip() {
       <div className="mb-3 flex flex-wrap items-center gap-3">
         <div className="min-w-0 flex-1">
           <div className="text-sm text-foreground">Drum machine</div>
-          <div className="text-xs text-foreground/50">{settings.bpm} BPM · {settings.pattern}</div>
+          <div className="text-xs text-foreground/70">{settings.bpm} BPM · {settings.pattern}</div>
         </div>
         <div className="flex items-center gap-2">
-          <span className="text-xs text-foreground/50 uppercase tracking-wide">Mute</span>
+          <span className="text-xs text-foreground/70 uppercase tracking-wide">Mute</span>
           <Switch checked={settings.muted} onChange={(b) => setMuted(DRUM_TRACK_ID, b)} />
         </div>
       </div>
@@ -147,7 +147,7 @@ export function DrumStrip() {
                 className={`rounded-md px-3 py-1 text-xs transition ${
                   settings.pattern === p.value
                     ? "bg-accent text-black"
-                    : "bg-muted text-foreground/60 hover:bg-muted/80"
+                    : "bg-muted text-foreground/78 hover:bg-muted/80"
                 }`}
               >
                 {p.label}
@@ -155,7 +155,7 @@ export function DrumStrip() {
             ))}
           </div>
           <div className="ml-auto flex items-center gap-2">
-            <span className="text-xs text-foreground/50">BPM</span>
+            <span className="text-xs text-foreground/70">BPM</span>
             <input
               type="number"
               min={40}
@@ -191,7 +191,7 @@ export function DrumStrip() {
           </Button>
         </form>
 
-        <div className="flex flex-wrap items-center gap-2 text-xs text-foreground/40">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-foreground/60">
           <span>
             {selectedPresetName
               ? `Editing ${selectedPresetName}. Press Enter or click save to update it.`
@@ -203,7 +203,7 @@ export function DrumStrip() {
             <button
               type="button"
               onClick={() => setSelectedPresetName(null)}
-              className="text-foreground/50 underline-offset-2 hover:text-foreground hover:underline"
+              className="text-foreground/70 underline-offset-2 hover:text-foreground hover:underline"
             >
               Clear selection
             </button>
@@ -220,7 +220,7 @@ export function DrumStrip() {
                   className={`text-xs hover:text-foreground ${
                     selectedPresetName === p.name || trimmedPresetName === p.name
                       ? "text-accent"
-                      : "text-foreground/70"
+                      : "text-foreground/86"
                   }`}
                 >
                   {p.name}
@@ -228,7 +228,7 @@ export function DrumStrip() {
                 <button
                   type="button"
                   onClick={() => handleDeletePreset(p.name)}
-                  className="text-foreground/30 opacity-0 transition hover:text-foreground/70 group-hover:opacity-100"
+                  className="text-foreground/48 opacity-0 transition hover:text-foreground/86 group-hover:opacity-100"
                   aria-label="Delete preset"
                 >
                   ✕
@@ -299,8 +299,8 @@ export function DrumStrip() {
             <Slider value={settings.effects.gain} onChange={(v) => setEffect(DRUM_TRACK_ID, "gain", v)} min={0} max={3} step={0.01} />
           </Field>
 
-          <div className="col-span-2 mt-2 border-t border-border/40 pt-3">
-            <div className="mb-2 text-xs uppercase tracking-wide text-foreground/40">Hat effects</div>
+          <div className="col-span-2 mt-2 border-t border-border/55 pt-3">
+            <div className="mb-2 text-xs uppercase tracking-wide text-foreground/60">Hat effects</div>
           </div>
 
           <ReverbControls
@@ -343,7 +343,7 @@ export function DrumStrip() {
           muted: DEFAULT_DRUM_TRACK.muted,
           effects: DEFAULT_DRUM_TRACK.effects,
           hatEffects: DEFAULT_DRUM_TRACK.hatEffects,
-        })} className="text-xs text-foreground/50">
+        })} className="text-xs text-foreground/70">
           Reset
         </Button>
       </div>
@@ -356,14 +356,14 @@ function StepGrid({ label, steps, color, onToggle }: {
 }) {
   return (
     <div className="flex items-center gap-2">
-      <div className="w-8 text-xs text-foreground/50">{label}</div>
+      <div className="w-8 text-xs text-foreground/70">{label}</div>
       <div className="grid flex-1 gap-1" style={{ gridTemplateColumns: "repeat(16, 1fr)" }}>
         {steps.map((active, i) => (
           <button
             key={i}
             type="button"
             onClick={() => onToggle(i)}
-            className={`h-7 rounded-sm transition ${active ? color : "bg-muted hover:bg-muted/60"} ${i % 4 === 0 ? "ring-1 ring-inset ring-border/50" : ""}`}
+            className={`h-7 rounded-sm transition ${active ? color : "bg-muted hover:bg-muted/60"} ${i % 4 === 0 ? "ring-1 ring-inset ring-border/65" : ""}`}
           />
         ))}
       </div>
@@ -374,7 +374,7 @@ function StepGrid({ label, steps, color, onToggle }: {
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-2">
-      <div className="text-xs uppercase tracking-wide text-foreground/60">{label}</div>
+      <div className="text-xs uppercase tracking-wide text-foreground/78">{label}</div>
       {children}
     </div>
   );

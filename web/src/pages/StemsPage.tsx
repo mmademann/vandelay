@@ -380,7 +380,7 @@ export function StemsPage() {
         {/* Main content */}
         <div className="flex min-h-0 flex-1 flex-col gap-4">
           {phase === "separating" && (
-            <div className="flex flex-1 items-center justify-center rounded-md border border-border bg-muted/30 px-4 py-12 text-center text-sm text-foreground/60">
+            <div className="flex flex-1 items-center justify-center rounded-md border border-border bg-muted/30 px-4 py-12 text-center text-sm text-foreground/78">
               <div>
                 <div className="mb-1 font-medium text-foreground">Separating stems…</div>
                 <div>This takes 2–5 minutes on first run.</div>
@@ -390,7 +390,7 @@ export function StemsPage() {
           )}
 
           {phase === "loading" && (
-            <div className="flex flex-1 items-center justify-center rounded-md border border-border bg-muted/30 py-12 text-sm text-foreground/60">
+            <div className="flex flex-1 items-center justify-center rounded-md border border-border bg-muted/30 py-12 text-sm text-foreground/78">
               Loading stems…
             </div>
           )}
@@ -409,7 +409,7 @@ export function StemsPage() {
                   loopStart={loopStart}
                 />
                 {trackTitle && (
-                  <div className="min-w-0 truncate text-sm text-foreground/70">{trackTitle}</div>
+                  <div className="min-w-0 truncate text-sm text-foreground/86">{trackTitle}</div>
                 )}
                 {loadedId && (
                   <button
@@ -452,7 +452,7 @@ export function StemsPage() {
                     "rounded px-3 py-1 text-xs font-medium uppercase tracking-wide transition",
                     loopEnabled
                       ? "bg-accent/20 text-accent ring-1 ring-accent/40"
-                      : "bg-muted text-foreground/50 hover:text-foreground/80",
+                      : "bg-muted text-foreground/70 hover:text-foreground/92",
                   )}
                 >
                   Loop
@@ -512,8 +512,8 @@ export function StemsPage() {
           )}
 
           {(phase === "idle" || (!urlId && phase !== "error")) && (
-            <div className="flex flex-1 items-center justify-center rounded-md border border-dashed border-border px-4 py-12 text-center text-sm text-foreground/50">
-              Paste a YouTube URL and click <strong className="mx-1 text-foreground/70">Separate</strong> to isolate stems. Each stem gets its own reverb, delay, and bass controls. Click <strong className="mx-1 text-foreground/70">Dub</strong> on any stem for a preset dub techno effect.
+            <div className="flex flex-1 items-center justify-center rounded-md border border-dashed border-border px-4 py-12 text-center text-sm text-foreground/70">
+              Paste a YouTube URL and click <strong className="mx-1 text-foreground/86">Separate</strong> to isolate stems. Each stem gets its own reverb, delay, and bass controls. Click <strong className="mx-1 text-foreground/86">Dub</strong> on any stem for a preset dub techno effect.
             </div>
           )}
         </div>
@@ -562,7 +562,7 @@ function PlaybackClock({
   }, [playing, seekOffset, loopEnabled, loopStart]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <span className="shrink-0 tabular-nums text-sm text-foreground/60">{display}</span>
+    <span className="shrink-0 tabular-nums text-sm text-foreground/78">{display}</span>
   );
 }
 
@@ -578,10 +578,10 @@ function LoopTimeField({
   onCommit: (s: number) => void;
 }) {
   return (
-    <label className="flex flex-col gap-0.5 text-xs text-foreground/60">
+    <label className="flex flex-col gap-0.5 text-xs text-foreground/78">
       <span className="uppercase tracking-wide">
         {label}{" "}
-        <span className="normal-case text-foreground/40">({LOOP_TIME_FORMAT_HINT})</span>
+        <span className="normal-case text-foreground/60">({LOOP_TIME_FORMAT_HINT})</span>
       </span>
       <input
         key={Math.round(seconds * 100)}
@@ -636,13 +636,13 @@ function StemStrip({
     )}>
       {/* Header */}
       <div className="flex items-center justify-between gap-1">
-        <span className="text-xs font-semibold uppercase tracking-wider text-foreground/80">{label}</span>
+        <span className="text-xs font-semibold uppercase tracking-wider text-foreground/92">{label}</span>
         <div className="flex items-center gap-1">
           <button
             type="button"
             onClick={onReset}
             title="Reset effects to dry"
-            className="rounded px-2 py-0.5 text-[10px] uppercase tracking-wide bg-muted text-foreground/40 transition hover:text-foreground/70"
+            className="rounded px-2 py-0.5 text-[10px] uppercase tracking-wide bg-muted text-foreground/60 transition hover:text-foreground/86"
           >
             Reset
           </button>
@@ -652,7 +652,7 @@ function StemStrip({
             title="Solo — only this stem plays"
             className={cn(
               "rounded px-2 py-0.5 text-[10px] uppercase tracking-wide transition",
-              soloed ? "bg-yellow-500/20 text-yellow-400 ring-1 ring-yellow-500/40" : "bg-muted text-foreground/40 hover:text-foreground/70",
+              soloed ? "bg-yellow-500/20 text-yellow-400 ring-1 ring-yellow-500/40" : "bg-muted text-foreground/60 hover:text-foreground/86",
             )}
           >
             Solo
@@ -662,7 +662,7 @@ function StemStrip({
             onClick={onMute}
             className={cn(
               "rounded px-2 py-0.5 text-[10px] uppercase tracking-wide transition",
-              muted ? "bg-red-500/20 text-red-400 hover:bg-red-500/30" : "bg-muted text-foreground/40 hover:text-foreground/70",
+              muted ? "bg-red-500/20 text-red-400 hover:bg-red-500/30" : "bg-muted text-foreground/60 hover:text-foreground/86",
             )}
           >
             {muted ? "Muted" : "Mute"}
@@ -682,7 +682,7 @@ function StemStrip({
       />
 
       {/* Effect sliders */}
-      <div className="flex flex-col gap-2.5 border-t border-border/50 pt-2.5">
+      <div className="flex flex-col gap-2.5 border-t border-border/65 pt-2.5">
         <EffectSlider
           label="Reverb"
           displayValue={`${Math.round(effects.reverbWet * 100)}%`}
@@ -777,8 +777,8 @@ function StemPresetBar({
   }
 
   return (
-    <div className="flex flex-col gap-1.5 border-t border-border/50 pt-2.5">
-      <div className="text-[10px] uppercase tracking-wide text-foreground/40">Presets</div>
+    <div className="flex flex-col gap-1.5 border-t border-border/65 pt-2.5">
+      <div className="text-[10px] uppercase tracking-wide text-foreground/60">Presets</div>
 
       {presets.length > 0 && (
         <div className="flex flex-wrap gap-1">
@@ -797,7 +797,7 @@ function StemPresetBar({
                 onClick={() => onApply(p.effects, p.name)}
                 className={cn(
                   "text-[10px] transition hover:text-foreground",
-                  selectedPreset === p.name ? "text-accent" : "text-foreground/70",
+                  selectedPreset === p.name ? "text-accent" : "text-foreground/86",
                 )}
               >
                 {p.name}
@@ -805,7 +805,7 @@ function StemPresetBar({
               <button
                 type="button"
                 onClick={() => onDelete(p.name)}
-                className="text-[10px] text-foreground/30 opacity-0 transition hover:text-foreground/70 group-hover:opacity-100"
+                className="text-[10px] text-foreground/48 opacity-0 transition hover:text-foreground/86 group-hover:opacity-100"
                 aria-label="Delete preset"
               >
                 ✕
@@ -826,7 +826,7 @@ function StemPresetBar({
         <button
           type="submit"
           disabled={!trimmed}
-          className="rounded border border-border bg-muted px-2 py-0.5 text-[10px] text-foreground/60 transition hover:text-foreground disabled:opacity-40"
+          className="rounded border border-border bg-muted px-2 py-0.5 text-[10px] text-foreground/78 transition hover:text-foreground disabled:opacity-40"
         >
           Save
         </button>
@@ -854,7 +854,7 @@ function EffectSlider({
 }) {
   return (
     <div className="flex flex-col gap-0.5">
-      <div className="flex justify-between text-[10px] text-foreground/50">
+      <div className="flex justify-between text-[10px] text-foreground/70">
         <span>{label}</span>
         <span className="tabular-nums">{displayValue}</span>
       </div>

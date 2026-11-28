@@ -41,7 +41,7 @@ function Select({
       </select>
       <span
         aria-hidden
-        className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-xs text-foreground/40"
+        className="pointer-events-none absolute inset-y-0 right-2.5 flex items-center text-xs text-foreground/60"
       >
         ▾
       </span>
@@ -61,14 +61,14 @@ export function ExportSettingsBar({
 
   return (
     <div className="flex flex-col gap-3">
-      <label className="flex flex-col gap-1 text-xs text-foreground/60">
+      <label className="flex flex-col gap-1 text-xs text-foreground/78">
         <span className="uppercase tracking-wide">Format</span>
         <Select value={format} onChange={(e) => onFormatChange(e.target.value as ExportFormat)}>
           <option value="wav">WAV</option>
           <option value="mp3">MP3</option>
         </Select>
       </label>
-      <label className="flex flex-col gap-1 text-xs text-foreground/60">
+      <label className="flex flex-col gap-1 text-xs text-foreground/78">
         <span className="uppercase tracking-wide">Quality</span>
         <Select value={quality} onChange={(e) => onQualityChange(e.target.value as ExportQuality)}>
           {(Object.entries(EXPORT_PRESETS) as [ExportQuality, typeof preset][]).map(
@@ -80,7 +80,7 @@ export function ExportSettingsBar({
           )}
         </Select>
       </label>
-      <span className="text-xs text-foreground/50">
+      <span className="text-xs text-foreground/70">
         ≈ {formatFileSize(estBytes)}
         {format === "mp3" ? ` · ${preset.mp3Kbps} kbps` : ""}
       </span>

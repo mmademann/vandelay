@@ -39,7 +39,7 @@ export default function App() {
             {/* <NavLink
               to="/single"
               className={({ isActive }) =>
-                isActive ? "text-accent" : "text-foreground/50 hover:text-foreground/80"
+                isActive ? "text-accent" : "text-foreground/70 hover:text-foreground/92"
               }
             >
               Single Track
@@ -47,7 +47,7 @@ export default function App() {
             {/* <NavLink
               to="/mix"
               className={({ isActive }) =>
-                isActive ? "text-accent" : "text-foreground/50 hover:text-foreground/80"
+                isActive ? "text-accent" : "text-foreground/70 hover:text-foreground/92"
               }
             >
               Multi Track
@@ -55,7 +55,7 @@ export default function App() {
             {/* <NavLink
               to="/stems"
               className={({ isActive }) =>
-                isActive ? "text-accent" : "text-foreground/50 hover:text-foreground/80"
+                isActive ? "text-accent" : "text-foreground/70 hover:text-foreground/92"
               }
             >
               Track Stems
@@ -64,7 +64,7 @@ export default function App() {
               to="/"
               end
               className={({ isActive }) =>
-                isActive ? "text-accent" : "text-foreground/50 hover:text-foreground/80"
+                isActive ? "text-accent" : "text-foreground/70 hover:text-foreground/92"
               }
               title="Studio"
               aria-label="Studio"

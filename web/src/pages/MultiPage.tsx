@@ -2558,13 +2558,13 @@ export function MultiPage() {
             ref={sessionsBtnRef}
             type="button"
             onClick={() => setSessionsPanelOpen((o) => !o)}
-            className={`shrink-0 rounded px-3 py-1.5 text-xs font-bold uppercase tracking-wide transition ${sessionsPanelOpen ? "bg-accent/20 text-accent ring-1 ring-accent/40" : "bg-muted/80 text-foreground/50 hover:text-foreground hover:bg-muted"}`}
+            className={`shrink-0 rounded px-3 py-1.5 text-xs font-bold uppercase tracking-wide transition ${sessionsPanelOpen ? "bg-accent/20 text-accent ring-1 ring-accent/40" : "bg-muted/80 text-foreground/70 hover:text-foreground hover:bg-muted"}`}
           >
             {/* Name the loaded session rather than just counting saved ones — with a dozen
                 similarly-named sessions, knowing which is live matters more than the total. */}
             {activeSessionName ? (
               <span className="flex items-center gap-1.5">
-                <span className="text-foreground/40">Session</span>
+                <span className="text-foreground/60">Session</span>
                 <span className="text-accent normal-case tracking-normal">{activeSessionName}</span>
               </span>
             ) : (
@@ -2580,16 +2580,16 @@ export function MultiPage() {
               // dozen the panel ran off the bottom of the window with the save box — the only
               // way to add another — pushed out of reach. The header and the actions stay
               // pinned; only the list between them scrolls.
-              className="absolute left-0 top-full mt-1 z-50 flex w-72 max-h-[min(70vh,32rem)] flex-col gap-2 rounded-md border border-border/40 bg-zinc-900/95 p-3 shadow-xl ring-1 ring-border/30 backdrop-blur-sm"
+              className="absolute left-0 top-full mt-1 z-50 flex w-72 max-h-[min(70vh,32rem)] flex-col gap-2 rounded-md border border-border/55 bg-zinc-800/95 p-3 shadow-xl ring-1 ring-border/45 backdrop-blur-sm"
             >
               <div className="flex items-center justify-between">
-                <span className="text-[10px] font-semibold uppercase tracking-widest text-foreground/40">Sessions</span>
+                <span className="text-[10px] font-semibold uppercase tracking-widest text-foreground/60">Sessions</span>
                 <button type="button" onClick={() => setSessionsPanelOpen(false)}
-                  className="text-foreground/30 hover:text-foreground/70 text-sm leading-none px-1">✕</button>
+                  className="text-foreground/48 hover:text-foreground/86 text-sm leading-none px-1">✕</button>
               </div>
 
               {namedSessions.length === 0 && (
-                <div className="py-2 text-xs text-foreground/30">No saved sessions yet.</div>
+                <div className="py-2 text-xs text-foreground/48">No saved sessions yet.</div>
               )}
 
               <div className="-mr-1 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-1">
@@ -2613,7 +2613,7 @@ export function MultiPage() {
                   <button
                     type="button"
                     onClick={() => { handleLoadSession(s); setSessionsPanelOpen(false); }}
-                    className="truncate text-left text-sm font-medium text-foreground/70 transition hover:text-foreground"
+                    className="truncate text-left text-sm font-medium text-foreground/86 transition hover:text-foreground"
                   >
                     {s.name}
                   </button>
@@ -2622,7 +2622,7 @@ export function MultiPage() {
                   <button
                     type="button"
                     onClick={() => { setRenamingSession(s.name); setRenameDraft(s.name); }}
-                    className="text-xs leading-none text-foreground/30 opacity-0 group-hover:opacity-100 transition hover:text-accent pl-3"
+                    className="text-xs leading-none text-foreground/48 opacity-0 group-hover:opacity-100 transition hover:text-accent pl-3"
                     aria-label="Rename session" title="Rename"
                   >✎</button>
                   )}
@@ -2645,7 +2645,7 @@ export function MultiPage() {
                     className={`text-base leading-none transition pl-3 ${
                       savedFlash === s.name
                         ? "text-accent opacity-100"
-                        : "text-foreground/30 opacity-0 group-hover:opacity-100 hover:text-accent"
+                        : "text-foreground/48 opacity-0 group-hover:opacity-100 hover:text-accent"
                     }`}
                     aria-label="Resave session" title="Resave with current slots"
                   >{savedFlash === s.name ? "✓" : "💾"}</button>
@@ -2653,7 +2653,7 @@ export function MultiPage() {
                   <button
                     type="button"
                     onClick={() => handleDeleteSession(s.name)}
-                    className="text-base leading-none text-foreground/30 opacity-0 group-hover:opacity-100 transition hover:text-red-400"
+                    className="text-base leading-none text-foreground/48 opacity-0 group-hover:opacity-100 transition hover:text-red-400"
                     aria-label="Delete session" title="Delete session"
                   >🗑</button>
                 </div>
@@ -2662,14 +2662,14 @@ export function MultiPage() {
 
               <form
                 onSubmit={(e) => { e.preventDefault(); handleSaveSession(); }}
-                className="flex items-center gap-1.5 border-t border-border/30 pt-2 mt-1"
+                className="flex items-center gap-1.5 border-t border-border/45 pt-2 mt-1"
               >
                 <input
                   type="text"
                   value={sessionName}
                   onChange={(e) => setSessionName(e.target.value)}
                   placeholder="Save current session…"
-                  className="min-w-0 flex-1 rounded border border-border bg-muted/30 px-2 py-1.5 text-xs outline-none focus:border-accent/60 placeholder:text-foreground/30"
+                  className="min-w-0 flex-1 rounded border border-border bg-muted/30 px-2 py-1.5 text-xs outline-none focus:border-accent/60 placeholder:text-foreground/48"
                 />
                 {/* Saving clears the input, so keep the button mounted through the flash to show ✓. */}
                 {(sessionName.trim() || savedFlash !== null) && (
@@ -2679,7 +2679,7 @@ export function MultiPage() {
                     className={`rounded border px-2 py-1.5 text-xs transition ${
                       savedFlash !== null
                         ? "border-accent/50 bg-accent/10 text-accent"
-                        : "border-border bg-muted/50 text-foreground/50 hover:text-foreground"
+                        : "border-border bg-muted/50 text-foreground/70 hover:text-foreground"
                     }`}
                   >
                     {savedFlash !== null ? "Saved ✓" : "Save"}
@@ -2687,12 +2687,12 @@ export function MultiPage() {
                 )}
               </form>
 
-              <div className="flex items-center gap-2 border-t border-border/30 pt-2 mt-1">
+              <div className="flex items-center gap-2 border-t border-border/45 pt-2 mt-1">
                 <button
                   type="button"
                   onClick={handleImport}
                   disabled={importStatus === "importing"}
-                  className="flex-1 rounded border border-border bg-muted/40 px-2 py-1.5 text-xs text-foreground/50 transition hover:text-foreground disabled:opacity-50"
+                  className="flex-1 rounded border border-border bg-muted/40 px-2 py-1.5 text-xs text-foreground/70 transition hover:text-foreground disabled:opacity-50"
                 >
                   {importStatus === "importing" ? "…"
                     : importStatus === "imported" ? "Restored ✓"
@@ -2704,7 +2704,7 @@ export function MultiPage() {
                   type="button"
                   onClick={handleExport}
                   disabled={exportStatus === "saving"}
-                  className="flex-1 rounded border border-border bg-muted/40 px-2 py-1.5 text-xs text-foreground/50 transition hover:text-foreground disabled:opacity-50"
+                  className="flex-1 rounded border border-border bg-muted/40 px-2 py-1.5 text-xs text-foreground/70 transition hover:text-foreground disabled:opacity-50"
                 >
                   {exportStatus === "saving" ? "…"
                     : exportStatus === "saved" ? "Backed up ✓"
@@ -2794,7 +2794,7 @@ export function MultiPage() {
             <button
               type="button"
               onClick={() => setShowPicker(true)}
-              className="text-sm text-foreground/30 hover:text-foreground/60 transition"
+              className="text-sm text-foreground/48 hover:text-foreground/78 transition"
             >
               + Add stem or track
             </button>
@@ -2844,7 +2844,7 @@ export function MultiPage() {
             return (
               <div
                 key={entry.slot.id}
-                className="flex min-h-[160px] items-center justify-center rounded-md border border-border bg-muted/30 px-4 py-8 text-sm text-foreground/40"
+                className="flex min-h-[160px] items-center justify-center rounded-md border border-border bg-muted/30 px-4 py-8 text-sm text-foreground/60"
               >
                 {loadingLabel}
               </div>
@@ -2860,7 +2860,7 @@ export function MultiPage() {
                 <button
                   type="button"
                   onClick={() => handleRemoveSlot(entry.slot.id)}
-                  className="text-xs text-foreground/40 hover:text-foreground/70"
+                  className="text-xs text-foreground/60 hover:text-foreground/86"
                 >
                   Remove
                 </button>
@@ -2973,7 +2973,7 @@ export function MultiPage() {
           <button
             type="button"
             onClick={() => setShowPicker(true)}
-            className="min-h-[120px] rounded-md border border-dashed border-border bg-transparent text-sm text-foreground/40 transition hover:border-accent/40 hover:text-foreground/60"
+            className="min-h-[120px] rounded-md border border-dashed border-border bg-transparent text-sm text-foreground/60 transition hover:border-accent/40 hover:text-foreground/78"
           >
             + Add stem or track
           </button>

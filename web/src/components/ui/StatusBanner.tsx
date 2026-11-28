@@ -8,7 +8,7 @@ interface Props {
 export function StatusBanner({ status, error }: Props) {
   if (status === "loading") {
     return (
-      <div className="flex items-center justify-center rounded-md border border-border bg-muted/30 px-4 py-3 text-foreground/70">
+      <div className="flex items-center justify-center rounded-md border border-border bg-muted/30 px-4 py-3 text-foreground/86">
         <Spinner />
       </div>
     );

@@ -57,7 +57,7 @@ function renderBase(canvas: HTMLCanvasElement, buffers: Record<StemName, AudioBu
 
   const { pmin, pmax } = computePeaks(buffers, w);
   const mid = H / 2;
-  ctx.fillStyle = "rgba(45, 212, 191, 0.38)";
+  ctx.fillStyle = "rgba(196, 196, 196, 0.38)";
   for (let x = 0; x < w; x++) {
     const top = mid - pmax[x] * mid;
     const bot = mid - pmin[x] * mid;
@@ -84,16 +84,16 @@ function renderFrame(
   if (loopEnabled && loopEndRatio > loopStartRatio) {
     const lx = Math.floor(loopStartRatio * w);
     const rx = Math.floor(loopEndRatio * w);
-    ctx.fillStyle = "rgba(45, 212, 191, 0.13)";
+    ctx.fillStyle = "rgba(255, 255, 255, 0.10)";
     ctx.fillRect(lx, 0, rx - lx, h);
-    ctx.fillStyle = "rgba(45, 212, 191, 0.55)";
+    ctx.fillStyle = "rgba(235, 235, 235, 0.80)";
     ctx.fillRect(lx, 0, 2, h);
     ctx.fillRect(rx - 2, 0, 2, h);
   }
 
   const px = Math.floor(playRatio * w);
   if (!loopEnabled) {
-    ctx.fillStyle = "rgba(45, 212, 191, 0.1)";
+    ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
     ctx.fillRect(0, 0, px, h);
   }
   ctx.fillStyle = "rgba(255,255,255,0.75)";

@@ -95,13 +95,13 @@ export function TrackStrip({ track }: Props) {
       <div className="mb-3 flex flex-wrap items-center gap-3">
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm text-foreground">{track.title}</div>
-          <div className="text-xs text-foreground/50 tabular-nums">
+          <div className="text-xs text-foreground/70 tabular-nums">
             <span ref={timeReadoutRef} className="text-accent">{formatLoopTime(settings.loopStart)}</span>
             {" / "}
             {formatLoopTime(track.duration)}
             {" · "}
             {formatLoopTime(settings.loopStart)}–{formatLoopTime(settings.loopEnd)}
-            {paused && <span className="ml-2 text-foreground/40">· paused</span>}
+            {paused && <span className="ml-2 text-foreground/60">· paused</span>}
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -112,7 +112,7 @@ export function TrackStrip({ track }: Props) {
           >
             {paused ? "Resume" : "Pause"}
           </Button>
-          <Button variant="ghost" onClick={handleRemove} className="px-3 py-1 text-xs text-foreground/60">
+          <Button variant="ghost" onClick={handleRemove} className="px-3 py-1 text-xs text-foreground/78">
             Remove
           </Button>
         </div>
@@ -151,7 +151,7 @@ export function TrackStrip({ track }: Props) {
       {waveformReady && (
         <Field label={`Volume: ${settings.muted ? "muted" : `${settings.volumeDb.toFixed(0)} dB`}`}
           right={
-            <div className="flex items-center gap-2 text-xs text-foreground/60">
+            <div className="flex items-center gap-2 text-xs text-foreground/78">
               mute
               <Switch checked={settings.muted} onChange={(b) => setMuted(track.id, b)} />
             </div>
@@ -171,8 +171,8 @@ export function TrackStrip({ track }: Props) {
       {waveformReady && (
         <div className="mt-4">
           <div className="mb-3 flex items-center justify-between">
-            <span className="text-xs uppercase tracking-wide text-foreground/60">Effects</span>
-            <div className="flex items-center gap-2 text-xs text-foreground/70">
+            <span className="text-xs uppercase tracking-wide text-foreground/78">Effects</span>
+            <div className="flex items-center gap-2 text-xs text-foreground/86">
               <span>{settings.effectsEnabled !== false ? "On" : "Off"}</span>
               <Switch
                 checked={settings.effectsEnabled !== false}
@@ -198,7 +198,7 @@ export function TrackStrip({ track }: Props) {
         <Field
           label={`Pitch: ${settings.effects.linkPitch ? "linked" : `${settings.effects.pitch >= 0 ? "+" : ""}${settings.effects.pitch} st`}`}
           right={
-            <div className="flex items-center gap-2 text-xs text-foreground/60">
+            <div className="flex items-center gap-2 text-xs text-foreground/78">
               link
               <Switch
                 checked={settings.effects.linkPitch}
@@ -244,7 +244,7 @@ export function TrackStrip({ track }: Props) {
         </Field>
           </div>
           <div className="mt-2 flex justify-end">
-            <Button variant="ghost" onClick={() => resetTrackEffects(track.id)} className="text-xs text-foreground/50">
+            <Button variant="ghost" onClick={() => resetTrackEffects(track.id)} className="text-xs text-foreground/70">
               Reset effects
             </Button>
           </div>
@@ -263,10 +263,10 @@ interface TimeFieldProps {
 
 function TimeField({ label, seconds, max, onCommit }: TimeFieldProps) {
   return (
-    <label className="flex flex-col gap-1 text-xs text-foreground/60">
+    <label className="flex flex-col gap-1 text-xs text-foreground/78">
       <span className="uppercase tracking-wide">
         {label}{" "}
-        <span className="normal-case text-foreground/40">({LOOP_TIME_FORMAT_HINT})</span>
+        <span className="normal-case text-foreground/60">({LOOP_TIME_FORMAT_HINT})</span>
       </span>
       <input
         key={Math.round(seconds * 100)}
@@ -297,7 +297,7 @@ function Field({
 }) {
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex items-center justify-between text-xs uppercase tracking-wide text-foreground/60">
+      <div className="flex items-center justify-between text-xs uppercase tracking-wide text-foreground/78">
         <span>{label}</span>
         {right}
       </div>

@@ -95,7 +95,7 @@ export function MidiStepGrid({
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <span className="text-[10px] font-semibold uppercase tracking-widest text-foreground/35">Line</span>
+        <span className="text-[10px] font-semibold uppercase tracking-widest text-foreground/54">Line</span>
         {STARTERS.map((st) => (
           <button
             key={st.name}
@@ -105,7 +105,7 @@ export function MidiStepGrid({
               "rounded px-2 py-1 text-[11px] font-bold transition",
               activeStarter === st.name
                 ? "bg-accent/20 text-accent ring-1 ring-accent/40"
-                : "bg-muted/60 text-foreground/50 hover:bg-muted hover:text-foreground",
+                : "bg-muted/60 text-foreground/70 hover:bg-muted hover:text-foreground",
             )}
           >
             {st.name}
@@ -114,7 +114,7 @@ export function MidiStepGrid({
 
         <span className={cn(
           "ml-2 text-[10px] font-semibold uppercase tracking-widest",
-          moodMatters ? "text-foreground/35" : "text-foreground/20",
+          moodMatters ? "text-foreground/54" : "text-foreground/36",
         )}>Mood</span>
         {(Object.keys(SCALES) as ScaleName[]).map((sc) => (
           <button
@@ -125,7 +125,7 @@ export function MidiStepGrid({
               "rounded px-2 py-1 text-[11px] font-bold transition",
               pattern.scale === sc
                 ? "bg-accent/20 text-accent ring-1 ring-accent/40"
-                : "bg-muted/60 text-foreground/40 hover:text-foreground",
+                : "bg-muted/60 text-foreground/60 hover:text-foreground",
             )}
           >
             {SCALE_LABEL[sc]}
@@ -138,10 +138,10 @@ export function MidiStepGrid({
           </span>
         )}
         {!moodMatters && (
-          <span className="text-[10px] text-foreground/30">
+          <span className="text-[10px] text-foreground/48">
             &mdash; this line is all root notes, and the root is the same in every mood.
-            Try <span className="text-foreground/50">Walk</span> or
-            <span className="text-foreground/50"> Hook</span> to hear it.
+            Try <span className="text-foreground/70">Walk</span> or
+            <span className="text-foreground/70"> Hook</span> to hear it.
           </span>
         )}
 
@@ -152,7 +152,7 @@ export function MidiStepGrid({
             IS the setting, and it is the same number the help line below quotes.
             MIDI clock is 24 pulses per beat, so these are the divisions that land on a
             whole pulse — 16 would round onto 12 and silently be the same thing. */}
-        <span className="ml-2 text-[10px] font-semibold uppercase tracking-widest text-foreground/35">
+        <span className="ml-2 text-[10px] font-semibold uppercase tracking-widest text-foreground/54">
           Squares per beat
         </span>
         {[1, 2, 3, 4, 6, 8, 12].map((n) => (
@@ -167,7 +167,7 @@ export function MidiStepGrid({
               "rounded px-2 py-1 text-[11px] font-bold tabular-nums transition",
               pattern.stepsPerBeat === n
                 ? "bg-accent/20 text-accent ring-1 ring-accent/40"
-                : "bg-muted/60 text-foreground/40 hover:text-foreground",
+                : "bg-muted/60 text-foreground/60 hover:text-foreground",
             )}
           >
             {n}
@@ -180,7 +180,7 @@ export function MidiStepGrid({
         <div className="inline-flex min-w-full flex-col gap-[2px]">
           {ROWS.map((row) => (
             <div key={`${row.degree}-${row.oct}`} className="flex items-center gap-[2px]">
-              <span className="w-7 shrink-0 text-right text-[8px] uppercase tracking-wide text-foreground/25">
+              <span className="w-7 shrink-0 text-right text-[8px] uppercase tracking-wide text-foreground/42">
                 {row.label}
               </span>
               {pattern.steps.map((s, i) => {
@@ -210,7 +210,7 @@ export function MidiStepGrid({
             ["slide", "Glide"],
           ] as const).map(([field, label]) => (
             <div key={field} className="mt-[3px] flex items-center gap-[2px]">
-              <span className="w-7 shrink-0 text-right text-[8px] uppercase tracking-wide text-foreground/25">
+              <span className="w-7 shrink-0 text-right text-[8px] uppercase tracking-wide text-foreground/42">
                 {label}
               </span>
               {pattern.steps.map((s, i) => (
@@ -230,10 +230,10 @@ export function MidiStepGrid({
         </div>
       </div>
 
-      <p className="text-[10px] leading-snug text-foreground/30">
-        Sixteen squares, always &mdash; at <span className="text-foreground/50">4</span> per beat
-        that is one bar, at <span className="text-foreground/50">2</span> it is two bars, at
-        <span className="text-foreground/50"> 8</span> it is half of one.
+      <p className="text-[10px] leading-snug text-foreground/48">
+        Sixteen squares, always &mdash; at <span className="text-foreground/70">4</span> per beat
+        that is one bar, at <span className="text-foreground/70">2</span> it is two bars, at
+        <span className="text-foreground/70"> 8</span> it is half of one.
         Click a square to place a note, click it again to clear it. Higher row, higher note —
         every one is in your track&rsquo;s key, so there is nothing wrong you can press.
         <span className="text-amber-400/70"> Louder</span> hits harder;

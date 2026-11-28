@@ -162,8 +162,8 @@ export function WaveformPlayer({ onReady }: Props) {
     <div className="flex flex-col gap-3">
       {ready ? (
         <div className="flex items-baseline justify-between">
-          <div className="text-sm text-foreground/70">{track.title}</div>
-          <div className="text-xs tabular-nums text-foreground/50">
+          <div className="text-sm text-foreground/86">{track.title}</div>
+          <div className="text-xs tabular-nums text-foreground/70">
             <span ref={timeReadoutRef} className="text-accent">{formatLoopTime(loopStart)}</span>
             {" / "}
             {formatLoopTime(track.duration)}
@@ -172,7 +172,7 @@ export function WaveformPlayer({ onReady }: Props) {
           </div>
         </div>
       ) : (
-        <div className="text-sm text-foreground/70">{track.title}</div>
+        <div className="text-sm text-foreground/86">{track.title}</div>
       )}
 
       <div className="overflow-hidden rounded-md bg-muted/40 p-2">
@@ -186,7 +186,7 @@ export function WaveformPlayer({ onReady }: Props) {
             />
           )}
           {!ready && (
-            <div className="absolute inset-0 flex items-center justify-center text-foreground/60">
+            <div className="absolute inset-0 flex items-center justify-center text-foreground/78">
               <Spinner />
             </div>
           )}
@@ -236,10 +236,10 @@ function TimeField({ label, seconds, max, onCommit }: TimeFieldProps) {
   }
 
   return (
-    <label className="flex flex-col gap-1 text-xs text-foreground/60">
+    <label className="flex flex-col gap-1 text-xs text-foreground/78">
       <span className="uppercase tracking-wide">
         {label}{" "}
-        <span className="normal-case text-foreground/40">({LOOP_TIME_FORMAT_HINT})</span>
+        <span className="normal-case text-foreground/60">({LOOP_TIME_FORMAT_HINT})</span>
       </span>
       <input
         placeholder="3:21.50"

@@ -27,8 +27,8 @@ export function EffectsPanel({ layout = "stack" }: EffectsPanelProps) {
   return (
     <div className="rounded-md border border-border bg-muted/30 p-4">
       <div className="flex items-center justify-between">
-        <span className="text-xs uppercase tracking-wide text-foreground/60">Effects</span>
-        <div className="flex items-center gap-2 text-xs text-foreground/70">
+        <span className="text-xs uppercase tracking-wide text-foreground/78">Effects</span>
+        <div className="flex items-center gap-2 text-xs text-foreground/86">
           <span>{effectsEnabled ? "On" : "Off"}</span>
           <Switch checked={effectsEnabled} onChange={setEffectsEnabled} />
         </div>
@@ -43,7 +43,7 @@ export function EffectsPanel({ layout = "stack" }: EffectsPanelProps) {
       <Row
         label={`Pitch: ${effects.linkPitch ? "linked" : `${effects.pitch >= 0 ? "+" : ""}${effects.pitch} st`}`}
         right={
-          <div className="flex items-center gap-2 text-xs text-foreground/70">
+          <div className="flex items-center gap-2 text-xs text-foreground/86">
             link
             <Switch checked={effects.linkPitch} onChange={(b) => setEffect("linkPitch", b)} />
           </div>
@@ -83,7 +83,7 @@ export function EffectsPanel({ layout = "stack" }: EffectsPanelProps) {
 
       {grid && (
         <div className="flex justify-end sm:col-span-2">
-          <Button variant="ghost" onClick={resetEffects} className="text-xs text-foreground/50">
+          <Button variant="ghost" onClick={resetEffects} className="text-xs text-foreground/70">
             Reset effects
           </Button>
         </div>
@@ -92,7 +92,7 @@ export function EffectsPanel({ layout = "stack" }: EffectsPanelProps) {
 
       {!grid && (
       <div className="mt-3 flex justify-end">
-        <Button variant="ghost" onClick={resetEffects} className="text-xs text-foreground/50">
+        <Button variant="ghost" onClick={resetEffects} className="text-xs text-foreground/70">
           Reset effects
         </Button>
       </div>
@@ -113,7 +113,7 @@ function Row({
 }) {
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex items-center justify-between text-xs uppercase tracking-wide text-foreground/60">
+      <div className="flex items-center justify-between text-xs uppercase tracking-wide text-foreground/78">
         <span>{label}</span>
         {right}
       </div>

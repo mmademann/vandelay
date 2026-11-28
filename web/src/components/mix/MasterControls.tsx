@@ -84,14 +84,14 @@ export function MasterControls({ compact = false }: MasterControlsProps) {
 
   return (
     <div className="flex flex-col gap-3 rounded-md border border-border bg-muted/30 p-4">
-      <div className="text-xs uppercase tracking-wide text-foreground/60">Master</div>
+      <div className="text-xs uppercase tracking-wide text-foreground/78">Master</div>
 
       <Button onClick={togglePlay} disabled={tracks.length === 0 && !drumsActive}>
         {isPlaying ? "Stop all" : "Play all"}
       </Button>
 
       <div className="flex items-center gap-3">
-        <label className="text-xs uppercase tracking-wide text-foreground/60">Loops</label>
+        <label className="text-xs uppercase tracking-wide text-foreground/78">Loops</label>
         <input
           type="number"
           min={1}
@@ -100,7 +100,7 @@ export function MasterControls({ compact = false }: MasterControlsProps) {
           onChange={(e) => setLoopCount(Math.max(1, Math.min(500, Number(e.target.value) || 1)))}
           className="w-20 rounded-md border border-border bg-muted px-2 py-1 text-sm outline-none focus:border-accent"
         />
-        <span className="text-xs text-foreground/60">≈ {formatLoopTime(total)}</span>
+        <span className="text-xs text-foreground/78">≈ {formatLoopTime(total)}</span>
       </div>
 
       <ExportSettingsBar
@@ -116,7 +116,7 @@ export function MasterControls({ compact = false }: MasterControlsProps) {
       </Button>
 
       <div className="flex flex-col gap-2">
-        <div className="text-xs uppercase tracking-wide text-foreground/60">
+        <div className="text-xs uppercase tracking-wide text-foreground/78">
           Master gain: {(masterGain * 100).toFixed(0)}%
         </div>
         <Slider
@@ -129,7 +129,7 @@ export function MasterControls({ compact = false }: MasterControlsProps) {
       </div>
 
       {!compact && (
-        <p className="text-xs text-foreground/40">
+        <p className="text-xs text-foreground/60">
           Layer multiple loops together. Each track has its own loop region and effects. Loops drift
           naturally over time.
         </p>

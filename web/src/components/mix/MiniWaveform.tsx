@@ -104,7 +104,7 @@ export const MiniWaveform = forwardRef<HTMLDivElement, Props>(function MiniWavef
           />
         )}
         {!ready && (
-          <div className="absolute inset-0 flex items-center justify-center text-foreground/60">
+          <div className="absolute inset-0 flex items-center justify-center text-foreground/78">
             <Spinner />
           </div>
         )}

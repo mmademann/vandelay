@@ -6,8 +6,10 @@ html, body, #root {
   height: 100%;
   margin: 0;
   font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
-  background: hsl(240 10% 6%);
-  color: hsl(0 0% 98%);
+  /* Flat, not a gradient. A ramp down the page makes a slot read differently depending on
+     where it sits in the rack, and every strip is meant to look the same. */
+  background: hsl(0 0% 8%);
+  color: hsl(0 0% 100%);
 }
 
 /* Loop region + wavesurfer wrapper: fill viewport (fixes partial top band) */

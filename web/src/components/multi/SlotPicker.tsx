@@ -221,8 +221,8 @@ export function SlotPicker({ library: libraryProp, onConfirm, onClose, onLibrary
   return (
     <div className="flex h-[420px] flex-col gap-3 overflow-hidden rounded-md border border-border bg-muted/30 p-4">
       <div className="flex items-center justify-between">
-        <div className="text-xs font-medium uppercase tracking-wide text-foreground/50">Add a stem or track</div>
-        <button type="button" onClick={onClose} className="text-foreground/30 hover:text-foreground/70 text-xs px-1">✕</button>
+        <div className="text-xs font-medium uppercase tracking-wide text-foreground/70">Add a stem or track</div>
+        <button type="button" onClick={onClose} className="text-foreground/48 hover:text-foreground/86 text-xs px-1">✕</button>
       </div>
 
       {/* URL submit */}
@@ -235,7 +235,7 @@ export function SlotPicker({ library: libraryProp, onConfirm, onClose, onLibrary
             onKeyDown={(e) => { if (e.key === "Enter") handleUrlSubmit(); }}
             disabled={separating}
             placeholder="Paste YouTube or Bandcamp URL…"
-            className="min-w-0 flex-1 rounded-md border border-border bg-muted/30 px-3 py-1.5 text-sm text-foreground placeholder:text-foreground/40 disabled:opacity-50"
+            className="min-w-0 flex-1 rounded-md border border-border bg-muted/30 px-3 py-1.5 text-sm text-foreground placeholder:text-foreground/60 disabled:opacity-50"
           />
           <button
             type="button"
@@ -264,7 +264,7 @@ export function SlotPicker({ library: libraryProp, onConfirm, onClose, onLibrary
             onChange={handleFile}
           />
         </div>
-        {separating && <div className="text-xs text-foreground/50">Separating… a few min (longer for long tracks)</div>}
+        {separating && <div className="text-xs text-foreground/70">Separating… a few min (longer for long tracks)</div>}
         {urlError && <div className="text-xs text-red-400">{urlError}</div>}
       </div>
 
@@ -274,21 +274,21 @@ export function SlotPicker({ library: libraryProp, onConfirm, onClose, onLibrary
         value={search}
         onChange={(e) => setSearch(e.target.value)}
         placeholder="Search tracks…"
-        className="rounded-md border border-border bg-muted/30 px-3 py-1.5 text-sm text-foreground placeholder:text-foreground/40"
+        className="rounded-md border border-border bg-muted/30 px-3 py-1.5 text-sm text-foreground placeholder:text-foreground/60"
       />
 
       {/* Track list */}
       <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto">
         {libraryLoading && (
-          <div className="py-6 text-center text-sm text-foreground/50">Loading…</div>
+          <div className="py-6 text-center text-sm text-foreground/70">Loading…</div>
         )}
         {!libraryLoading && library.length === 0 && (
-          <div className="py-6 text-center text-sm text-foreground/50">
+          <div className="py-6 text-center text-sm text-foreground/70">
             Paste a YouTube or Bandcamp URL above to separate your first track
           </div>
         )}
         {!libraryLoading && library.length > 0 && filtered.length === 0 && (
-          <div className="py-6 text-center text-sm text-foreground/50">No results</div>
+          <div className="py-6 text-center text-sm text-foreground/70">No results</div>
         )}
         {!libraryLoading && filtered.map((entry) => (
           <div key={entry.id} className="flex flex-col">
@@ -299,7 +299,7 @@ export function SlotPicker({ library: libraryProp, onConfirm, onClose, onLibrary
                 "w-full truncate rounded-md px-3 py-2 text-left text-sm transition",
                 selectedTrack?.id === entry.id
                   ? "bg-accent/15 text-foreground"
-                  : "text-foreground/70 hover:bg-muted/60 hover:text-foreground",
+                  : "text-foreground/86 hover:bg-muted/60 hover:text-foreground",
               )}
             >
               {entry.title}
@@ -326,7 +326,7 @@ export function SlotPicker({ library: libraryProp, onConfirm, onClose, onLibrary
                       onConfirm(entry.id, null);
                       onClose();
                     }}
-                    className="rounded-md border border-border bg-muted/40 px-3 py-2 text-sm font-medium text-foreground/70 transition hover:border-accent/50 hover:bg-accent/10 hover:text-accent"
+                    className="rounded-md border border-border bg-muted/40 px-3 py-2 text-sm font-medium text-foreground/86 transition hover:border-accent/50 hover:bg-accent/10 hover:text-accent"
                   >
                     Full track
                   </button>

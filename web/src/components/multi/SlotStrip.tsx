@@ -74,7 +74,7 @@ function renderBase(canvas: HTMLCanvasElement, buffer: AudioBuffer): ImageData |
   ctx.clearRect(0, 0, w, WAVEFORM_H);
   const { pmin, pmax } = computePeaks(buffer, w);
   const mid = WAVEFORM_H / 2;
-  ctx.fillStyle = "rgba(45, 212, 191, 0.35)";
+  ctx.fillStyle = "rgba(196, 196, 196, 0.32)";
   for (let x = 0; x < w; x++) {
     const top = mid - pmax[x] * mid;
     const bot = mid - pmin[x] * mid;
@@ -109,16 +109,16 @@ function renderFrame(
     if (rx < w) ctx.fillRect(rx, 0, w - rx, h);
 
     // Loop region tint
-    ctx.fillStyle = "rgba(45, 212, 191, 0.08)";
+    ctx.fillStyle = "rgba(255, 255, 255, 0.07)";
     ctx.fillRect(lx, 0, rx - lx, h);
 
     // Handle bars
-    ctx.fillStyle = "rgba(45,212,191,0.9)";
+    ctx.fillStyle = "rgba(226,226,226,0.9)";
     ctx.fillRect(lx, 0, HANDLE_W, h);
     ctx.fillRect(rx - HANDLE_W, 0, HANDLE_W, h);
 
     // Handle tabs (small rect at top so user can see the grab target)
-    ctx.fillStyle = "rgba(45,212,191,1)";
+    ctx.fillStyle = "rgba(245,245,245,1)";
     ctx.fillRect(lx, 0, HANDLE_TAB, HANDLE_W + 1);
     ctx.fillRect(rx - HANDLE_TAB, 0, HANDLE_TAB, HANDLE_W + 1);
     ctx.fillRect(lx, h - HANDLE_W - 1, HANDLE_TAB, HANDLE_W + 1);
@@ -873,7 +873,7 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
     <div className={cn(
       // `group`: the take-anchor button reveals on hovering the slot, not itself — a
       // control you cannot see until you hover the exact spot is one you never find.
-      "group flex flex-col gap-2 rounded-md border bg-muted/30 p-3 transition",
+      "group flex flex-col gap-2 rounded-md border bg-muted/60 p-3 transition",
       slot.muted && "opacity-40",
       isReference ? "border-accent/60 ring-1 ring-accent/20 bg-accent/5" : "border-border",
     )}>
@@ -886,9 +886,9 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
           )}>
             {slot.stemName ? STEM_LABELS[slot.stemName as StemName] : "Track"}
           </span>
-          <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground/70">{title}</span>
+          <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground/86">{title}</span>
           <button type="button" onClick={onRemove}
-            className="shrink-0 text-foreground/20 transition hover:text-red-400 text-sm px-1"
+            className="shrink-0 text-foreground/36 transition hover:text-red-400 text-sm px-1"
             aria-label="Remove slot" title="Remove slot">🗑</button>
         </div>
         {/* Row 2: playback controls + key/match badges — wraps on narrow slots */}
@@ -917,14 +917,14 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
               <button type="button" onClick={() => handlePlayStop(true)} disabled={!buffer}
                 title="Play immediately"
                 className={cn("px-2 py-1 text-xs font-bold uppercase tracking-wide transition",
-                  "bg-muted/80 text-foreground/50 hover:text-foreground hover:bg-muted",
+                  "bg-muted/80 text-foreground/70 hover:text-foreground hover:bg-muted",
                   !buffer && "cursor-not-allowed")}>
                 ▶ Play
               </button>
               <button type="button" onClick={() => handlePlayStop(false)} disabled={!buffer}
                 title="Play with fade-in"
                 className={cn("border-l border-background/40 px-2 py-1 text-xs font-bold uppercase tracking-wide transition",
-                  "bg-muted/80 text-foreground/50 hover:text-foreground hover:bg-muted",
+                  "bg-muted/80 text-foreground/70 hover:text-foreground hover:bg-muted",
                   !buffer && "cursor-not-allowed")}>
                 Fade
               </button>
@@ -939,14 +939,14 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
               multiEngine.seekSlot(slot.id, multiEngine.startPositionFor(slot.id));
               setSeekRevision(multiEngine.getSeekNonce(slot.id));
             }} disabled={!buffer}
-            className={cn("rounded px-3 py-1.5 text-xs font-bold uppercase tracking-wide transition bg-muted/80 text-foreground/50 hover:text-foreground hover:bg-muted",
+            className={cn("rounded px-3 py-1.5 text-xs font-bold uppercase tracking-wide transition bg-muted/80 text-foreground/70 hover:text-foreground hover:bg-muted",
               !buffer && "opacity-30 cursor-not-allowed")}
             title="Rewind to loop start">
             ⏮
           </button>
           <button type="button" onClick={() => update({ soloed: !slot.soloed })}
             className={cn("rounded px-2 py-1 text-xs font-bold uppercase tracking-wide transition",
-              slot.soloed ? "bg-yellow-500/25 text-yellow-400 ring-1 ring-yellow-500/40" : "bg-muted/80 text-foreground/50 hover:text-foreground hover:bg-muted")}>
+              slot.soloed ? "bg-yellow-500/25 text-yellow-400 ring-1 ring-yellow-500/40" : "bg-muted/80 text-foreground/70 hover:text-foreground hover:bg-muted")}>
             ✦ Solo
           </button>
           {/* Split control, same shape as the transport's Play All: left half is instant,
@@ -956,7 +956,7 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
             slot.muted ? "ring-1 ring-red-500/40" : "")}>
             <button type="button" onClick={() => update({ muted: !slot.muted })}
               className={cn("px-2 py-1 text-xs font-bold uppercase tracking-wide transition",
-                slot.muted ? "bg-red-500/25 text-red-400" : "bg-muted/80 text-foreground/50 hover:text-foreground hover:bg-muted")}>
+                slot.muted ? "bg-red-500/25 text-red-400" : "bg-muted/80 text-foreground/70 hover:text-foreground hover:bg-muted")}>
               {slot.muted ? "✕ Muted" : "◎ Mute"}
             </button>
             <button type="button"
@@ -965,19 +965,19 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
               className={cn("border-l px-2 py-1 text-[10px] font-bold uppercase tracking-wide transition",
                 slot.muted
                   ? "border-red-500/30 bg-red-500/15 text-red-400/70 hover:text-red-300"
-                  : "border-border/40 bg-muted/60 text-foreground/35 hover:text-foreground hover:bg-muted")}>
+                  : "border-border/55 bg-muted/60 text-foreground/54 hover:text-foreground hover:bg-muted")}>
               Fade
             </button>
           </span>
           <button type="button" onClick={() => multiEngine.throwSlot(slot.id)} disabled={!buffer}
             className={cn("rounded px-2 py-1 text-xs font-bold uppercase tracking-wide transition",
               throwActive
-                ? "bg-teal-500/25 text-teal-400 ring-1 ring-teal-400/60"
+                ? "bg-foreground/20 text-foreground ring-1 ring-foreground/60"
                 // Armed: fired, waiting for the hit. Dimmer and pulsing rather than lit, so
                 // the two states are not mistaken for each other.
                 : throwArmed
-                  ? "bg-teal-500/10 text-teal-400/70 ring-1 ring-teal-400/30 animate-pulse"
-                  : "bg-muted/80 text-foreground/50 hover:text-teal-400 hover:bg-muted",
+                  ? "bg-foreground/10 text-foreground/86 ring-1 ring-foreground/30 animate-pulse"
+                  : "bg-muted/80 text-foreground/70 hover:text-foreground hover:bg-muted",
               !buffer && "opacity-30 cursor-not-allowed")}
             title="Throw — tape echo burst + spring reverb. Waits for the next percussive hit so it lands on the beat rather than on the click.">
             {throwArmed ? "↯ Waiting…" : "↯ Throw"}
@@ -992,7 +992,7 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
             className={cn("select-none rounded px-2 py-1 text-xs font-bold uppercase tracking-wide transition",
               chopping
                 ? "bg-amber-500/25 text-amber-300 ring-1 ring-amber-400/50"
-                : "bg-muted/80 text-foreground/50 hover:text-amber-300 hover:bg-muted",
+                : "bg-muted/80 text-foreground/70 hover:text-amber-300 hover:bg-muted",
               (!buffer || !chopSliceSec) && "opacity-30 cursor-not-allowed")}
             title={chopSliceSec
               ? `Chop — hold to replay a ${chopSettings.sliceBeats} beat slice over and over. Key ${slotIndex + 1}. Not an echo: the slot itself repeats, and it picks up exactly where it should on release.`
@@ -1006,13 +1006,13 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
               linkPitch: true,
               effects: { ...slot.effects, reverbWet: 0.4, reverbDecay: 4 },
             })}
-            className="rounded px-2 py-1 text-xs font-bold uppercase tracking-wide transition bg-muted/80 text-foreground/50 hover:text-foreground hover:bg-muted"
+            className="rounded px-2 py-1 text-xs font-bold uppercase tracking-wide transition bg-muted/80 text-foreground/70 hover:text-foreground hover:bg-muted"
             title="Screw — 75% speed (linked pitch) + reverb">
             ☾ Screw
           </button>
           <button type="button" onClick={handleSnapLoop} disabled={!buffer}
             className={cn("rounded px-2 py-1 text-xs font-bold uppercase tracking-wide transition",
-              "bg-muted/80 text-foreground/50 hover:text-foreground hover:bg-muted",
+              "bg-muted/80 text-foreground/70 hover:text-foreground hover:bg-muted",
               !buffer && "opacity-30 cursor-not-allowed")}
             title={rawGridBpm
               ? `Snap loop to whole bars at ${Math.round(rawGridBpm)} BPM — the tempo anchor's grid in this slot's timebase — then to zero crossings`
@@ -1025,8 +1025,8 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
               the track is looped. A quarter bar is the finest musically useful step and
               matches Phase's 1/4, so the two controls read as a pair — repeat-click to go
               further rather than offering a row of coarser jumps. */}
-          <span className="flex items-center overflow-hidden rounded border border-border/50 bg-muted/40">
-            <span className="px-1.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-foreground/30">
+          <span className="flex items-center overflow-hidden rounded border border-border/65 bg-muted/40">
+            <span className="px-1.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-foreground/48">
               Move
             </span>
             {([-0.25, 0.25] as const).map((b) => (
@@ -1041,10 +1041,10 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
                     : `Move the loop region 1/4 bar ${b < 0 ? "earlier" : "later"} — same length, different part of the track`
                 }
                 className={cn(
-                  "border-l border-border/40 px-1.5 py-1 text-[10px] font-semibold leading-none transition tabular-nums",
+                  "border-l border-border/55 px-1.5 py-1 text-[10px] font-semibold leading-none transition tabular-nums",
                   !buffer || !phaseBpm
-                    ? "text-foreground/15 cursor-not-allowed"
-                    : "text-foreground/45 hover:text-foreground hover:bg-muted/60",
+                    ? "text-foreground/30 cursor-not-allowed"
+                    : "text-foreground/65 hover:text-foreground hover:bg-muted/60",
                 )}
               >
                 {b < 0 ? "◀ 1/4" : "1/4 ▶"}
@@ -1116,7 +1116,7 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
                     ? "border-amber-400/60 bg-amber-500/20 text-amber-300 animate-pulse"
                     : isTempoMatched
                       ? "border-orange-400/30 bg-orange-500/10 text-orange-300/70 hover:bg-orange-500/20 hover:text-orange-300"
-                      : "border-border/60 bg-muted/60 text-foreground/40 hover:border-orange-400/40 hover:text-orange-300",
+                      : "border-border/75 bg-muted/60 text-foreground/60 hover:border-orange-400/40 hover:text-orange-300",
               )}
             >
               {stretching
@@ -1279,7 +1279,7 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
                   ? "border-accent/50 bg-accent/20 text-accent"
                   : isMatched
                     ? "border-accent/30 bg-accent/10 text-accent/70 hover:bg-accent/20 hover:text-accent"
-                    : "border-border/60 bg-muted/60 text-foreground/40 hover:border-accent/40 hover:text-accent",
+                    : "border-border/75 bg-muted/60 text-foreground/60 hover:border-accent/40 hover:text-accent",
               )}
             >
               {isReference
@@ -1294,7 +1294,7 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
 
 
             {/* Semitone shift — always live, independent of match state. */}
-            <span className="shrink-0 flex items-center gap-0 overflow-hidden rounded border border-border/50 bg-muted/40">
+            <span className="shrink-0 flex items-center gap-0 overflow-hidden rounded border border-border/65 bg-muted/40">
               {([1, 7, 12] as const).map((n) => (
                 <button
                   key={n}
@@ -1303,10 +1303,10 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
                   title={`Step by ${n} semitone${n > 1 ? "s" : ""}`}
                   className={cn(
                     "px-1.5 py-0.5 text-[10px] font-semibold transition",
-                    n !== 1 && "border-l border-border/40",
+                    n !== 1 && "border-l border-border/55",
                     pitchInterval === n
                       ? "bg-accent/20 text-accent"
-                      : "text-foreground/30 hover:text-foreground/60 hover:bg-muted/60",
+                      : "text-foreground/48 hover:text-foreground/78 hover:bg-muted/60",
                   )}
                 >{n}</button>
               ))}
@@ -1323,7 +1323,7 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
                   const next = Math.max(-24, Math.abs(snapped - slot.pitch) < 0.01 ? snapped - pitchInterval : snapped);
                   update({ pitch: next, linkPitch: false });
                 }}
-                className="border-l border-border/40 px-1.5 py-0.5 text-[11px] text-foreground/40 transition hover:bg-muted/60 hover:text-foreground"
+                className="border-l border-border/55 px-1.5 py-0.5 text-[11px] text-foreground/60 transition hover:bg-muted/60 hover:text-foreground"
               >▼</button>
               <button
                 type="button"
@@ -1336,7 +1336,7 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
                   const next = Math.min(24, Math.abs(snapped - slot.pitch) < 0.01 ? snapped + pitchInterval : snapped);
                   update({ pitch: next, linkPitch: false });
                 }}
-                className="border-l border-border/40 px-1.5 py-0.5 text-[11px] text-foreground/40 transition hover:bg-muted/60 hover:text-foreground"
+                className="border-l border-border/55 px-1.5 py-0.5 text-[11px] text-foreground/60 transition hover:bg-muted/60 hover:text-foreground"
               >▲</button>
             </span>
           </div>
@@ -1365,13 +1365,13 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
           </div>
         </div>
       ) : (
-        <div style={{ height: WAVEFORM_H }} className="w-full rounded bg-muted/30 flex items-center justify-center text-[10px] text-foreground/20">
+        <div style={{ height: WAVEFORM_H }} className="w-full rounded bg-muted/30 flex items-center justify-center text-[10px] text-foreground/36">
           loading…
         </div>
       )}
 
       {/* Knobs */}
-      <div className="flex flex-wrap gap-x-3 gap-y-2 border-t border-border/50 pt-2">
+      <div className="flex flex-wrap gap-x-3 gap-y-2 border-t border-border/65 pt-2">
         <div className="flex flex-col items-center gap-0.5">
           <Knob label="Pitch" value={slot.pitch} min={-24} max={24} step={1} defaultValue={0} size={40}
             displayValue={`${slot.pitch > 0 ? "+" : ""}${slot.pitch}st`} disabled={slot.linkPitch}
@@ -1388,7 +1388,7 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
                 : "The Pitch knob is on. It transposes in semitones, and because that is playback rate it speeds the slot up too — Stretch or Match Tempos puts the tempo back."
             }
             className={cn("rounded px-2 py-0.5 text-[9px] uppercase tracking-wide font-semibold transition whitespace-nowrap",
-              slot.linkPitch ? "bg-muted text-foreground/30 hover:text-foreground/60" : "bg-accent/25 text-accent")}>
+              slot.linkPitch ? "bg-muted text-foreground/48 hover:text-foreground/78" : "bg-accent/25 text-accent")}>
             {slot.linkPitch ? "Follows speed" : "Pitch knob on"}
           </button>
           {/* Pitch IS playback rate, so a transposition is also a speed change. Showing the
@@ -1396,7 +1396,7 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
               sitting under the knob doing it. */}
           {!slot.linkPitch && slot.pitch !== 0 && (
             <span
-              className="text-[8px] uppercase tracking-wide text-foreground/25 cursor-help"
+              className="text-[8px] uppercase tracking-wide text-foreground/42 cursor-help"
               title="Semitones are playback rate, so pitching up plays the slot faster. Stretch (or Match Tempos) is what puts the tempo back."
             >
               {Math.pow(2, slot.pitch / 12).toFixed(2)}× {slot.pitch > 0 ? "faster" : "slower"}
@@ -1435,8 +1435,8 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
               // — it is just a setting, and colouring it made three different meanings share
               // one colour.
               slot.bypassMasterSpeed
-                ? "bg-muted ring-1 ring-border/70 text-foreground/70"
-                : "bg-muted text-foreground/30 hover:text-foreground/60")}>
+                ? "bg-muted ring-1 ring-border/85 text-foreground/86"
+                : "bg-muted text-foreground/48 hover:text-foreground/78")}>
             {slot.bypassMasterSpeed ? "master: off" : "master: on"}
           </button>
         </div>
@@ -1452,9 +1452,9 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
           {stretching ? (
             <span className="text-[8px] uppercase tracking-wide text-orange-300/70">working…</span>
           ) : pendingStretch !== null ? (
-            <span className="text-[8px] uppercase tracking-wide text-foreground/30">release to apply</span>
+            <span className="text-[8px] uppercase tracking-wide text-foreground/48">release to apply</span>
           ) : Math.abs(stretch - 1) > 0.005 ? (
-            <span className="text-[8px] uppercase tracking-wide text-foreground/25">2× click resets</span>
+            <span className="text-[8px] uppercase tracking-wide text-foreground/42">2× click resets</span>
           ) : null}
         </div>
 
@@ -1584,18 +1584,18 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
       </div>
 
       {/* Presets row */}
-      <div className="relative flex items-center gap-2 border-t border-border/50 pt-2">
+      <div className="relative flex items-center gap-2 border-t border-border/65 pt-2">
         <button
           ref={presetsBtnRef}
           type="button"
           onClick={() => setPresetsPanelOpen((o) => !o)}
-          className="text-[10px] uppercase tracking-wide text-foreground/40 hover:text-foreground/70 transition text-left"
+          className="text-[10px] uppercase tracking-wide text-foreground/60 hover:text-foreground/86 transition text-left"
         >
           Presets {presets.length > 0 ? `(${presets.length})` : ""}{activePreset ? ` · ${activePreset}` : ""} {presetsPanelOpen ? "▲" : "▼"}
         </button>
         <span className="flex-1" />
         <button type="button" onClick={handleReset}
-          className="rounded px-2 py-0.5 text-[9px] uppercase tracking-wide font-semibold text-foreground/25 hover:text-foreground/60 hover:bg-muted transition">
+          className="rounded px-2 py-0.5 text-[9px] uppercase tracking-wide font-semibold text-foreground/42 hover:text-foreground/78 hover:bg-muted transition">
           ↺ Reset
         </button>
         {presetsPanelOpen && (
@@ -1605,7 +1605,7 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
           >
             <div className="overflow-y-auto max-h-56 flex flex-col gap-2 mb-2">
               {presets.length === 0 && (
-                <div className="text-xs text-foreground/40">No presets saved yet</div>
+                <div className="text-xs text-foreground/60">No presets saved yet</div>
               )}
               {presets.map((p) => (
                 <div key={p.name} className={cn(
@@ -1613,29 +1613,29 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
                   activePreset === p.name ? "border-accent/50 bg-accent/10" : "border-border bg-muted/50",
                 )}>
                   <button type="button" onClick={() => applyPreset(p)}
-                    className={cn("text-sm font-medium transition whitespace-nowrap", activePreset === p.name ? "text-accent" : "text-foreground/60 hover:text-foreground")}>
+                    className={cn("text-sm font-medium transition whitespace-nowrap", activePreset === p.name ? "text-accent" : "text-foreground/78 hover:text-foreground")}>
                     {p.name}
                   </button>
                   <button type="button" onClick={() => {
                       onSavePreset(p.name, { effects: slot.effects, speed: slot.speed, pitch: slot.pitch, linkPitch: slot.linkPitch, gain: slot.gain });
                       setActivePreset(p.name);
                     }}
-                    className="text-base leading-none text-foreground/20 opacity-0 transition hover:text-accent group-hover:opacity-100 pl-3"
+                    className="text-base leading-none text-foreground/36 opacity-0 transition hover:text-accent group-hover:opacity-100 pl-3"
                     aria-label="Resave preset" title="Resave with current settings">💾</button>
                   <span className="flex-1" />
                   <button type="button" onClick={() => { onDeletePreset(p.name); if (activePreset === p.name) setActivePreset(null); }}
-                    className="text-base leading-none text-foreground/20 opacity-0 transition hover:text-red-400 group-hover:opacity-100"
+                    className="text-base leading-none text-foreground/36 opacity-0 transition hover:text-red-400 group-hover:opacity-100"
                     aria-label="Delete preset" title="Delete preset">🗑</button>
                 </div>
               ))}
             </div>
-            <form onSubmit={handleSavePreset} className="flex gap-1.5 items-center pt-2 border-t border-border/40">
+            <form onSubmit={handleSavePreset} className="flex gap-1.5 items-center pt-2 border-t border-border/55">
               <input type="text" value={presetName} onChange={(e) => setPresetName(e.target.value)}
                 placeholder="Save preset…"
-                className="min-w-0 flex-1 rounded-md border border-border bg-muted/30 px-2 py-1.5 text-sm text-foreground/70 placeholder:text-foreground/30 outline-none focus:border-accent/60" />
+                className="min-w-0 flex-1 rounded-md border border-border bg-muted/30 px-2 py-1.5 text-sm text-foreground/86 placeholder:text-foreground/48 outline-none focus:border-accent/60" />
               {presetName.trim() && (
                 <button type="submit"
-                  className="rounded-md border border-border bg-muted/40 px-2 py-1.5 text-sm text-foreground/50 hover:text-foreground">
+                  className="rounded-md border border-border bg-muted/40 px-2 py-1.5 text-sm text-foreground/70 hover:text-foreground">
                   Save
                 </button>
               )}

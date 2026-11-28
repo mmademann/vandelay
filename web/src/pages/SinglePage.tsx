@@ -107,7 +107,7 @@ export function SinglePage() {
         )}
 
         {!track && !loading && (
-          <div className="flex flex-1 items-center justify-center rounded-md border border-dashed border-border px-4 py-12 text-center text-sm text-foreground/50 lg:col-span-2">
+          <div className="flex flex-1 items-center justify-center rounded-md border border-dashed border-border px-4 py-12 text-center text-sm text-foreground/70 lg:col-span-2">
             Load a track to get started.
           </div>
         )}

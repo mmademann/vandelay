@@ -115,7 +115,7 @@ export function MixPage() {
 
         <div className="order-2 flex min-h-0 flex-1 flex-col gap-4 lg:col-start-2 lg:row-start-1 lg:overflow-y-auto">
           {tracks.length === 0 && pendingIds.length === 0 && (
-            <div className="flex flex-1 items-center justify-center rounded-md border border-dashed border-border px-4 py-12 text-center text-sm text-foreground/50">
+            <div className="flex flex-1 items-center justify-center rounded-md border border-dashed border-border px-4 py-12 text-center text-sm text-foreground/70">
               Add a track to get started.
             </div>
           )}

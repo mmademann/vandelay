@@ -908,7 +908,8 @@ section("12o. an interrupted separation heals instead of keeping its own id as a
      "a flat ten minutes kills a ten-minute track that is still working");
   ok("stem cleanup will not delete a track the user's own state still uses",
      /const isOrphaned = inSessions !== null && !knownIds\.has\(id\) && !inSessions\.has\(id\)/.test(stemsLib)
-       && /Object\.keys\(state\?\.slotSettings \?\? \{\}\)/.test(stemsLib),
+       && /Object\.keys\(state\?\.slotSettings \?\? \{\}\)/.test(stemsLib)
+       && /if \(trackId && isValidTrackId\(trackId\)\) ids\.add\(trackId\)/.test(stemsLib),
      "history.json was a 50-row recent list; a 51st track pushed the oldest out and the next restart deleted its stems");
   ok("history does not forget",
      !/MAX_ENTRIES/.test(readServer("lib/history.ts")),

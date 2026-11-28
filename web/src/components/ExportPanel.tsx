@@ -52,9 +52,9 @@ export function ExportPanel() {
 
   return (
     <div className="flex flex-col gap-3 rounded-md border border-border bg-muted/30 p-4">
-      <div className="text-xs uppercase tracking-wide text-foreground/60">Export</div>
+      <div className="text-xs uppercase tracking-wide text-foreground/78">Export</div>
       <div className="flex items-center gap-3">
-        <label className="text-xs uppercase tracking-wide text-foreground/60">Loops</label>
+        <label className="text-xs uppercase tracking-wide text-foreground/78">Loops</label>
         <input
           type="number"
           min={1}
@@ -63,7 +63,7 @@ export function ExportPanel() {
           onChange={(e) => setLoopCount(Math.max(1, Math.min(500, Number(e.target.value) || 1)))}
           className="w-20 rounded-md border border-border bg-muted px-2 py-1 text-sm outline-none focus:border-accent"
         />
-        <span className="text-xs text-foreground/60">≈ {formatLoopTime(total)}</span>
+        <span className="text-xs text-foreground/78">≈ {formatLoopTime(total)}</span>
       </div>
       <ExportSettingsBar
         durationSec={total}

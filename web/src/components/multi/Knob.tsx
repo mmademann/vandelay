@@ -111,19 +111,19 @@ export function Knob({
           onPointerUp={() => { const d = dragRef.current; if (!d) return; dragRef.current = null; setDragging(false); if (d.last !== d.startVal) onCommit?.(d.last, { free: d.free }); }}
           onDoubleClick={() => { if (disabled) return; onChange(defaultValue); onCommit?.(defaultValue); }}
           className="cursor-ns-resize touch-none" style={{ display: "block" }}>
-          <path d={arcPath(START_ANGLE, START_ANGLE + SWEEP)} fill="none" stroke="rgba(255,255,255,0.07)" strokeWidth={STROKE} strokeLinecap="round" />
-          {ratio > 0.001 && <path d={arcPath(START_ANGLE, Math.max(START_ANGLE + 0.5, angle))} fill="none" stroke="rgba(45,212,191,0.75)" strokeWidth={STROKE} strokeLinecap="round" />}
-          <circle cx={cx} cy={cy} r={R - STROKE - 2} fill="rgba(255,255,255,0.03)" />
-          <line x1={indX1} y1={indY1} x2={indX2} y2={indY2} stroke="rgba(45,212,191,0.9)" strokeWidth={1.5} strokeLinecap="round" />
+          <path d={arcPath(START_ANGLE, START_ANGLE + SWEEP)} fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth={STROKE} strokeLinecap="round" />
+          {ratio > 0.001 && <path d={arcPath(START_ANGLE, Math.max(START_ANGLE + 0.5, angle))} fill="none" stroke="rgba(245,245,245,0.80)" strokeWidth={STROKE} strokeLinecap="round" />}
+          <circle cx={cx} cy={cy} r={R - STROKE - 2} fill="rgba(255,255,255,0.05)" />
+          <line x1={indX1} y1={indY1} x2={indX2} y2={indY2} stroke="rgba(255,255,255,0.95)" strokeWidth={1.5} strokeLinecap="round" />
         </svg>
         {(dragging || hovered) && (
-          <div className="pointer-events-none absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-zinc-900 px-2 py-0.5 text-[10px] font-medium text-foreground/90 ring-1 ring-border/60 shadow-lg">
+          <div className="pointer-events-none absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-zinc-800 px-2 py-0.5 text-[10px] font-medium text-foreground/96 ring-1 ring-border/75 shadow-lg">
             {displayValue}
           </div>
         )}
       </div>
-      <span className="text-[9px] uppercase tracking-wide text-foreground/35 leading-none">{label}</span>
-      <span className="text-[9px] tabular-nums text-foreground/55 leading-none">{displayValue}</span>
+      <span className="text-[9px] uppercase tracking-wide text-foreground/54 leading-none">{label}</span>
+      <span className="text-[9px] tabular-nums text-foreground/74 leading-none">{displayValue}</span>
     </div>
   );
 }

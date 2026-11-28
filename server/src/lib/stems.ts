@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import ffmpegPath from "ffmpeg-static";
 import { CACHE_DIR } from "./extract.js";
 import { readHistory } from "./history.js";
+import { isValidTrackId } from "./trackId.js";
 
 export const STEMS_DIR = join(CACHE_DIR, "..", "stems");
 if (!existsSync(STEMS_DIR)) mkdirSync(STEMS_DIR, { recursive: true });
@@ -131,11 +132,15 @@ function sessionTrackIds(): Set<string> | null {
       }
     }
     // Per-slot autosave too, keyed `trackId` or `trackId:stemName`. A named session is not
-    // the only evidence a track is wanted — anything ever loaded into a slot left a row
-    // here, and that is a better definition of "yours" than a list of what downloaded last.
+    // the only evidence a track is wanted.
+    //
+    // Most rows are keyed by slot UUID instead and carry no trackId at all, so this reaches
+    // far fewer tracks than the row count suggests — the shape check keeps those UUIDs out
+    // of the set rather than letting them sit there looking like protection. The real reason
+    // nothing goes missing now is that `history.json` no longer forgets.
     for (const key of Object.keys(state?.slotSettings ?? {})) {
       const trackId = key.split(":")[0];
-      if (trackId) ids.add(trackId);
+      if (trackId && isValidTrackId(trackId)) ids.add(trackId);
     }
     return ids;
   } catch (e) {

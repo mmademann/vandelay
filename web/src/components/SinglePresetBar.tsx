@@ -64,7 +64,7 @@ export function SinglePresetBar({ compact = false }: SinglePresetBarProps) {
 
   return (
     <div className="flex flex-col gap-3 rounded-md border border-border bg-muted/30 p-4">
-      <div className="text-xs uppercase tracking-wide text-foreground/60">Presets</div>
+      <div className="text-xs uppercase tracking-wide text-foreground/78">Presets</div>
 
       <form
         className={cn("flex gap-2", compact ? "flex-col" : "flex-wrap items-center")}
@@ -91,7 +91,7 @@ export function SinglePresetBar({ compact = false }: SinglePresetBarProps) {
       </form>
 
       {!compact && (
-        <div className="flex flex-wrap items-center gap-2 text-xs text-foreground/40">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-foreground/60">
           <span>
             {selectedPresetName
               ? `Editing ${selectedPresetName}. Press Enter or click save to update it.`
@@ -103,7 +103,7 @@ export function SinglePresetBar({ compact = false }: SinglePresetBarProps) {
             <button
               type="button"
               onClick={() => setSelectedPresetName(null)}
-              className="text-foreground/50 underline-offset-2 hover:text-foreground hover:underline"
+              className="text-foreground/70 underline-offset-2 hover:text-foreground hover:underline"
             >
               Clear selection
             </button>
@@ -115,7 +115,7 @@ export function SinglePresetBar({ compact = false }: SinglePresetBarProps) {
         <button
           type="button"
           onClick={() => setSelectedPresetName(null)}
-          className="text-left text-[10px] text-foreground/40 underline-offset-2 hover:text-foreground hover:underline"
+          className="text-left text-[10px] text-foreground/60 underline-offset-2 hover:text-foreground hover:underline"
         >
           Clear {selectedPresetName}
         </button>
@@ -131,7 +131,7 @@ export function SinglePresetBar({ compact = false }: SinglePresetBarProps) {
               "rounded-md border px-2 py-0.5 text-xs transition",
               selectedPresetName === p.name
                 ? "border-accent bg-accent/10 text-accent"
-                : "border-border bg-muted/50 text-foreground/60 hover:text-foreground",
+                : "border-border bg-muted/50 text-foreground/78 hover:text-foreground",
             )}
           >
             {p.name}
@@ -153,7 +153,7 @@ export function SinglePresetBar({ compact = false }: SinglePresetBarProps) {
                   "text-xs hover:text-foreground",
                   selectedPresetName === p.name || trimmedPresetName === p.name
                     ? "text-accent"
-                    : "text-foreground/70",
+                    : "text-foreground/86",
                 )}
               >
                 {p.name}
@@ -161,7 +161,7 @@ export function SinglePresetBar({ compact = false }: SinglePresetBarProps) {
               <button
                 type="button"
                 onClick={() => handleDeletePreset(p.name)}
-                className="text-foreground/30 opacity-0 transition hover:text-foreground/70 group-hover:opacity-100"
+                className="text-foreground/48 opacity-0 transition hover:text-foreground/86 group-hover:opacity-100"
                 aria-label="Delete preset"
               >
                 ✕
