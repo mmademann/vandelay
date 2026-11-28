@@ -213,7 +213,7 @@ function attemptDownload(url: string, outPath: string): Promise<void> {
       .audioFrequency(44100)
       .audioChannels(2)
       // 320k CBR rather than PCM. See cachedAudio.ts for why the quality argument does not
-      // bite here; the saving is roughly nine to one across the whole cache.
+      // bite here; 1411kbps down to 320 is a 4.4x saving across the whole cache.
       .audioCodec("libmp3lame")
       .audioBitrate(320)
       .format("mp3")

@@ -4,7 +4,8 @@
  *
  * The server reads either format (see `cachedAudio.ts`), so this is purely about disk: the
  * cache was 6.3GB of PCM for 107 tracks, which is more than every separated stem in the
- * library put together. At 320k it comes to roughly a ninth of that.
+ * library put together. At 320k the same audio is 1.4GB — a 4.4x saving, since WAV here is
+ * 1411kbps. Lower the bitrate if you want more; this is the point where it stays unarguable.
  *
  * Deliberately conservative, because it is the only copy of audio that may no longer be
  * downloadable:

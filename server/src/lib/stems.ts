@@ -208,8 +208,8 @@ export async function separateStems(id: string): Promise<void> {
    *
    * Duration is MEASURED, not inferred from the file size. It used to divide the byte
    * count by the WAV bitrate, which silently became nonsense the moment the cache started
-   * holding MP3s: a 320k file is about a ninth the size, so every track read as a ninth of
-   * its length, every timeout collapsed to the ten-minute floor, and demucs would be killed
+   * holding MP3s: a 320k file is 4.4x smaller, so every track read as a fifth of its
+   * length, every timeout collapsed to the ten-minute floor, and demucs would be killed
    * mid-separation on exactly the long tracks that need the headroom.
    */
   const audioSeconds = await audioDurationSec(sourcePath);

@@ -17,7 +17,8 @@ if (!existsSync(CACHE_DIR)) mkdirSync(CACHE_DIR, { recursive: true });
  * The cache used to be WAV and only WAV, with `join(CACHE_DIR, `${id}.wav`)` written out at
  * four separate call sites. That was 6.3GB for 107 tracks — larger than every separated
  * stem in the library put together, and the stems are the thing the app actually plays
- * most. MP3 at 320k is about a ninth of that.
+ * most. At 320k the same audio came to 1.4GB: WAV here is 1411kbps, so the ratio is 4.4x,
+ * not the 9x a first guess suggests.
  *
  * The quality argument against it is weaker than it looks: this file is demucs's input, but
  * demucs's OUTPUT is already stored as MP3 (the stem WAVs are deleted after transcode), so
