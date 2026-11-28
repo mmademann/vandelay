@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 // @ts-ignore — ffmpeg-static has no types
@@ -31,16 +31,31 @@ export function stemMp3Path(id: string, stem: StemName): string {
   return join(stemDir(id), `${stem}.mp3`);
 }
 
+/**
+ * Whether this track is separated, meaning: whether the app can play it.
+ *
+ * The mp3s are the artifact. `/api/stems/:id/:stem` serves them and the browser never
+ * receives anything else, so they are what "ready" has to mean — this used to check the WAVs
+ * instead, which made a track look ready in the window between demucs finishing and the
+ * transcode, and a slot loaded then got a 404. It also quietly pinned 12GB of WAVs in place,
+ * because deleting the copy nothing serves would have made every track look unseparated.
+ */
 export function stemsReady(id: string): boolean {
-  return STEM_NAMES.every((s) => existsSync(stemPath(id, s)));
-}
-
-export function stemsMp3Ready(id: string): boolean {
   return STEM_NAMES.every((s) => existsSync(stemMp3Path(id, s)));
 }
 
+/**
+ * Whether demucs's own output is still on disk.
+ *
+ * Only the transcode and the work-skipping checks care. A folder in this state is mid-flight,
+ * not finished: it has been separated but cannot be played yet.
+ */
+export function stemWavsPresent(id: string): boolean {
+  return STEM_NAMES.every((s) => existsSync(stemPath(id, s)));
+}
+
 export function transcodeStems(id: string): Promise<void> {
-  if (stemsMp3Ready(id)) return Promise.resolve();
+  if (stemsReady(id)) return Promise.resolve();
 
   return new Promise<void>((resolve, reject) => {
     // Build ffmpeg args: convert all 4 WAVs to MP3 in one pass using multiple outputs
@@ -58,15 +73,82 @@ export function transcodeStems(id: string): Promise<void> {
     proc.on("error", reject);
     proc.on("close", (code: number) => {
       if (code !== 0) return reject(new Error(`ffmpeg transcode failed (code ${code}): ${stderr.slice(-500)}`));
+      dropStemWavs(id);
       resolve();
     });
   });
+}
+
+/**
+ * Delete demucs's WAVs once the mp3s exist.
+ *
+ * Every track was stored twice and the big copy was never served — 12GB against 1.4GB of
+ * mp3s across the library. It was never a decision: demucs writes WAVs, the mp3 step was
+ * added later for load speed, and nothing was changed to clean up after it.
+ *
+ * Re-checks the mp3s itself rather than trusting the caller, because the failure mode here
+ * is deleting the only copy. Best effort otherwise: a WAV that will not delete costs disk,
+ * and failing the separation over it would cost the track.
+ */
+function dropStemWavs(id: string): void {
+  if (!stemsReady(id)) return;
+  for (const stem of STEM_NAMES) {
+    const wav = stemPath(id, stem);
+    if (!existsSync(wav)) continue;
+    try {
+      rmSync(wav, { force: true });
+    } catch (e) {
+      console.warn(`[stems] could not remove ${wav}:`, e);
+    }
+  }
+}
+
+/**
+ * Every track id the user's own state still refers to — saved sessions and per-slot settings.
+ *
+ * `history.json` is a 50-entry recent list, not a record of what you own. Separating a 51st
+ * track pushed the oldest row off the end, and the next server start then deleted that
+ * track's stems as orphaned — so a session built months ago came back as "Stem not found"
+ * with its audio silently gone. Fourteen tracks across a dozen sessions were lost that way
+ * before anyone noticed, because nothing connects a restart to a session breaking.
+ *
+ * The sessions are the authority on what is still wanted, so they get consulted too. On any
+ * trouble reading them this returns null and cleanup skips the orphan sweep entirely —
+ * deleting stems because a file would not parse is the exact failure this exists to stop.
+ */
+function sessionTrackIds(): Set<string> | null {
+  const statePath = join(CACHE_DIR, "..", "..", "multi-state.json");
+  if (!existsSync(statePath)) return null;
+  try {
+    const state = JSON.parse(readFileSync(statePath, "utf-8"));
+    const sessions = Array.isArray(state?.namedSessions)
+      ? state.namedSessions
+      : Object.values(state?.namedSessions ?? {});
+    const ids = new Set<string>();
+    for (const session of sessions as { slots?: { trackId?: string }[] }[]) {
+      for (const slot of session?.slots ?? []) {
+        if (slot?.trackId) ids.add(slot.trackId);
+      }
+    }
+    // Per-slot autosave too, keyed `trackId` or `trackId:stemName`. A named session is not
+    // the only evidence a track is wanted — anything ever loaded into a slot left a row
+    // here, and that is a better definition of "yours" than a list of what downloaded last.
+    for (const key of Object.keys(state?.slotSettings ?? {})) {
+      const trackId = key.split(":")[0];
+      if (trackId) ids.add(trackId);
+    }
+    return ids;
+  } catch (e) {
+    console.warn("[stems] could not read multi-state.json; skipping orphan cleanup:", e);
+    return null;
+  }
 }
 
 export function cleanupStems(): void {
   const htdemucsDir = join(STEMS_DIR, "htdemucs");
   if (!existsSync(htdemucsDir)) return;
 
+  const inSessions = sessionTrackIds();
   const knownIds = new Set(readHistory().map((e) => e.id));
   let removed = 0;
 
@@ -74,8 +156,13 @@ export function cleanupStems(): void {
     if (!entry.isDirectory()) continue;
     const id = entry.name;
     const dir = join(htdemucsDir, id);
-    const isPartial = !stemsReady(id);
-    const isOrphaned = !knownIds.has(id);
+    // Playable, or separated and waiting to be transcoded — either way it is not wreckage.
+    // Checking only `stemsReady` here would delete a folder caught between demucs finishing
+    // and the transcode starting, which is a window a restart lands in easily.
+    const isPartial = !stemsReady(id) && !stemWavsPresent(id);
+    // Orphaned only if nothing wants it: not in the recent list AND not in a saved session.
+    // A null set means the sessions could not be read, so nothing counts as orphaned.
+    const isOrphaned = inSessions !== null && !knownIds.has(id) && !inSessions.has(id);
 
     if (isPartial || isOrphaned) {
       try {
@@ -94,7 +181,9 @@ export function cleanupStems(): void {
 const inFlight = new Map<string, Promise<void>>();
 
 export function separateStems(id: string): Promise<void> {
-  if (stemsReady(id)) return Promise.resolve();
+  // Already playable, or already split and only waiting on the transcode — demucs is the
+  // expensive half, so neither state is worth paying for again.
+  if (stemsReady(id) || stemWavsPresent(id)) return Promise.resolve();
 
   // Return existing promise if already running — prevents double-spawning on refresh
   const existing = inFlight.get(id);
@@ -103,7 +192,20 @@ export function separateStems(id: string): Promise<void> {
   const wavPath = join(CACHE_DIR, `${id}.wav`);
   if (!existsSync(wavPath)) throw new Error(`Source WAV not found for ${id}`);
 
-  const TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
+  /**
+   * Scale the cap with the track rather than fixing it in wall-clock minutes.
+   *
+   * Demucs runs at roughly real time on this machine and slower when two separations share
+   * the CPU, so a flat ten minutes killed a ten-minute track at 79% — the cap fired while it
+   * was still working, which is the same failure the client's poll limit used to have. Three
+   * times the audio's own length leaves room for a second job alongside it, and the floor
+   * keeps short tracks on the old budget.
+   *
+   * Duration from the file size: the cache format is fixed 44.1k stereo 16-bit, so the
+   * arithmetic is exact bar the header, and ffmpeg-static ships no ffprobe to ask.
+   */
+  const audioSeconds = Math.max(0, (statSync(wavPath).size - 44) / (44100 * 2 * 2));
+  const TIMEOUT_MS = Math.max(10 * 60 * 1000, Math.round(audioSeconds * 3) * 1000);
 
   const promise = new Promise<void>((resolve, reject) => {
     const proc = spawn(getDemucsPath(), [
@@ -117,7 +219,7 @@ export function separateStems(id: string): Promise<void> {
 
     const timer = setTimeout(() => {
       try { process.kill(-proc.pid!, "SIGKILL"); } catch {}
-      reject(new Error(`demucs timed out after ${TIMEOUT_MS / 60000} minutes`));
+      reject(new Error(`demucs timed out after ${Math.round(TIMEOUT_MS / 60000)} minutes`));
     }, TIMEOUT_MS);
 
     let stderr = "";
@@ -127,7 +229,8 @@ export function separateStems(id: string): Promise<void> {
     proc.on("close", (code) => {
       clearTimeout(timer);
       if (code !== 0) return reject(new Error(`demucs failed (code ${code}): ${stderr}`));
-      if (!stemsReady(id)) return reject(new Error("demucs finished but stems not found"));
+      // Its own output, not the mp3s — the transcode has not run yet at this point.
+      if (!stemWavsPresent(id)) return reject(new Error("demucs finished but stems not found"));
       resolve();
     });
   }).finally(() => {

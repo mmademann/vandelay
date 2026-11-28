@@ -43,6 +43,7 @@ const audioRoute = readServer("routes/audio.ts");
 const trackId = readServer("lib/trackId.ts");
 const extract = readServer("lib/extract.ts");
 const source = readServer("lib/source.ts");
+const stemsLib = readServer("lib/stems.ts");
 const transport = read("components/multi/MultiTransport.tsx");
 
 /** Body of a balanced call, e.g. every `saveSlotSettings(...)`. */
@@ -888,6 +889,48 @@ section("12n. a Bandcamp track is a track like any other");
   ok("an id that cannot be reversed is never sent back as a URL",
      /\^\[a-zA-Z0-9_-\]\{11\}\$\/\.test\(id\)/.test(read("lib/trackApi.ts")),
      "resolveTrackFromId would send the server after a video that never existed");
+}
+
+section("12o. an interrupted separation heals instead of keeping its own id as a title");
+{
+  // Both of these fired on the same pair of tracks: a ten-minute track was killed at 79% by
+  // a flat cap, and the retry then named it after its own id because nothing ever asked.
+  ok("a cached WAV with no usable history row still goes and fetches a title",
+     /const known = row && row\.title !== id \? row : undefined/.test(stemsRoute)
+       && /known !== undefined \|\| !isReversibleTrackId\(id\)/.test(stemsRoute),
+     "falling straight through to the cache named the track after its own id, permanently");
+  ok("only a YouTube id is treated as reversible",
+     /export function isReversibleTrackId/.test(trackId)
+       && /return YOUTUBE_ID\.test\(id\);/.test(trackId),
+     "an upload has no page and a Bandcamp id is a hash — asking either one fetches nothing");
+  ok("the demucs cap scales with the track, with a floor",
+     /Math\.max\(10 \* 60 \* 1000, Math\.round\(audioSeconds \* 3\) \* 1000\)/.test(stemsLib),
+     "a flat ten minutes kills a ten-minute track that is still working");
+  ok("stem cleanup will not delete a track the user's own state still uses",
+     /const isOrphaned = inSessions !== null && !knownIds\.has\(id\) && !inSessions\.has\(id\)/.test(stemsLib)
+       && /Object\.keys\(state\?\.slotSettings \?\? \{\}\)/.test(stemsLib),
+     "history.json was a 50-row recent list; a 51st track pushed the oldest out and the next restart deleted its stems");
+  ok("history does not forget",
+     !/MAX_ENTRIES/.test(readServer("lib/history.ts")),
+     "a capped list became the record of what the user owns, and rolling over deleted real audio");
+  ok("ready means playable, not merely separated",
+     /export function stemsReady[\s\S]{0,80}existsSync\(stemMp3Path\(id, s\)\)/.test(stemsLib)
+       && /export function stemWavsPresent/.test(stemsLib),
+     "the browser is only ever served mp3s, so checking the WAVs reported ready before a slot could load");
+  ok("demucs's own output is dropped once the mp3s exist",
+     /function dropStemWavs/.test(stemsLib) && /if \(!stemsReady\(id\)\) return;/.test(stemsLib),
+     "every track was stored twice — 12GB of WAVs against 1.4GB of mp3s — and the big copy is never served");
+  ok("a folder waiting on its transcode is not mistaken for wreckage",
+     /const isPartial = !stemsReady\(id\) && !stemWavsPresent\(id\)/.test(stemsLib)
+       && /if \(stemsReady\(id\) \|\| stemWavsPresent\(id\)\) return Promise\.resolve\(\)/.test(stemsLib),
+     "a restart lands in the window between demucs finishing and the transcode starting");
+  ok("an unreadable session file stops the orphan sweep instead of widening it",
+     /console\.warn\("\[stems\] could not read multi-state\.json; skipping orphan cleanup:/.test(stemsLib),
+     "deleting stems because a file would not parse is the exact failure this exists to stop");
+  ok("a failed title lookup falls back to the cached WAV instead of failing the request",
+     /await extractAudio\(id, source\?\.url\)\.catch\(/.test(stemsRoute)
+       && /if \(!existsSync\(cached\)\) throw e;/.test(stemsRoute),
+     "demucs needs only the audio, so a yt-dlp that cannot reach YouTube should cost a title, not the separation");
 }
 
 section("12m. the sweep filter reaches live AND export");
