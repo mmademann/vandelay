@@ -60,10 +60,25 @@ function findBrowser() {
 }
 
 /** Two real stem-separated tracks, so the run exercises decode rather than an empty rack. */
+/**
+ * The two SHORTEST separated tracks, not the first two.
+ *
+ * The export step renders the master loop, which is the longest slot loop, so the driver's
+ * runtime was set by whatever happened to sit at the top of the library — a 9m24s track
+ * meant a 352MB render and ~8 minutes of the wall clock. Nothing about the offline path is
+ * better proven by a long track than a short one, so pick the cheapest pair that still
+ * exercises it.
+ */
 function defaultSlots() {
   const lib = JSON.parse(execSync(`curl -sf ${API}/api/stems/library`, { encoding: "utf8" }));
   if (lib.length < 2) throw new Error("Need at least 2 separated tracks in the stems library");
-  return `${lib[0].id}:drums,${lib[1].id}:bass`;
+  let durations = new Map();
+  try {
+    const history = JSON.parse(execSync(`curl -sf ${API}/api/history`, { encoding: "utf8" }));
+    durations = new Map(history.map((h) => [h.id, h.duration]));
+  } catch { /* no history: fall back to library order */ }
+  const sorted = [...lib].sort((a, b) => (durations.get(a.id) ?? Infinity) - (durations.get(b.id) ?? Infinity));
+  return `${sorted[0].id}:drums,${sorted[1].id}:bass`;
 }
 
 const slots = arg("slots") ?? defaultSlots();
@@ -107,6 +122,28 @@ const want = slots.split(",").length;
 await page.waitForFunction((n) => document.querySelectorAll("canvas").length >= n, want, { timeout: 120000 });
 await page.waitForTimeout(2000);
 await shot("01-loaded");
+
+/**
+ * Every slot shows a real title, not its own trackId.
+ *
+ * This has regressed repeatedly and no test caught it, because the failure is a *race* —
+ * the slot decodes before the library fetch resolves and bakes the raw id in. Only the real
+ * app, loading real slots against a real server, can reproduce that. Asserting on the
+ * rendered strip is the only honest check.
+ */
+await attempt("titles", async () => {
+  const ids = slots.split(",").map((s) => s.split(":")[0]);
+  const lib = JSON.parse(execSync(`curl -sf ${API}/api/stems/library`, { encoding: "utf8" }));
+  const body = await page.locator("body").innerText();
+  const bare = ids.filter((id) => {
+    const known = lib.find((e) => e.id === id);
+    // Only meaningful when the server actually has a title to show.
+    if (!known || known.title === id) return false;
+    return !body.includes(known.title);
+  });
+  if (bare.length) throw new Error(`slot title still showing a raw id for: ${bare.join(", ")}`);
+  step.titlesChecked = ids.length;
+});
 
 await attempt("tempoAnchor", async () => {
   await page.getByRole("button", { name: /Set Tempo Anchor/i }).first().click({ timeout: 10000 });
@@ -169,7 +206,10 @@ await attempt("muteFade", async () => {
   if (/MUTED/i.test(back)) throw new Error(`fade did not unmute: ${back}`);
   // The slot must still be running: a faded mute that stopped the player would leave the
   // rack's loops out of phase with each other, which is the whole reason it is a ramp.
-  const playing = await page.evaluate(() => document.body.innerText.includes("Pause All"));
+  // Case-insensitive: the transport button is styled `uppercase`, so innerText comes back
+  // as "PAUSE ALL" and a literal match never succeeded — this step reported a stopped rack
+  // on every run while the rack was in fact still playing.
+  const playing = await page.evaluate(() => /pause all/i.test(document.body.innerText));
   if (!playing) throw new Error("rack stopped during a faded mute");
 });
 
@@ -189,18 +229,26 @@ await attempt("tempoDropdown", async () => {
   // One slot is the anchor and has no relation to itself, so a two-slot rack has exactly one.
   if (n !== want - 1) throw new Error(`expected ${want - 1} tempo dropdowns, found ${n}`);
   const sel = picker.first();
-  const before = await sel.inputValue();
+  // The select is parked on "" on purpose, so every row stays selectable even the one you
+  // are already on (SlotStrip explains why). Its inputValue is therefore always "" and the
+  // old before/after comparison could only ever fail. Assert on what the pick actually
+  // does instead: the slot's Stretch knob moves, because the relation sets the ratio.
   const values = await sel.locator("option").evaluateAll((os) =>
     os.map((o) => o.value).filter((v) => v !== ""));
-  const next = values.find((v) => v !== before);
-  if (!next) throw new Error("dropdown offered no other relation");
+  if (values.length < 2) throw new Error("dropdown offered no relations");
   step.tempoRows = values.length;
+
+  const stretchKnob = page.locator("div").filter({ has: page.locator("span", { hasText: /^Stretch$/ }) }).last();
+  const readStretch = async () => (await stretchKnob.locator("span").last().innerText()).trim();
+  const before = await readStretch();
+  // Pick a row that is not 1:1, so the stretch is guaranteed to move off whatever it is.
+  const next = values.find((v) => Number(v) !== 1) ?? values[0];
   await sel.selectOption(next);
   await page.waitForTimeout(6000);   // picking a row re-stretches the slot
-  const after = await sel.inputValue();
+  const after = await readStretch();
   step.relationBefore = before;
   step.relationAfter = after;
-  if (after === before) throw new Error(`relation did not change: still ${after}`);
+  if (after === before) throw new Error(`stretch did not move: still ${after}`);
 });
 await shot("05-tempo-row");
 

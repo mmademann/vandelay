@@ -857,6 +857,28 @@ section("12l. an uploaded file is a track like any other");
      "a header cannot carry the non-ASCII characters real filenames have");
 }
 
+section("12q. a slot never settles for showing its own trackId");
+{
+  // This has come back more than once. The failure is a race — a slot decodes before the
+  // library fetch resolves, falls back to the raw id, and nothing ever revisits it. The
+  // structural half is enforceable here; the behavioural half is the `titles` step in
+  // .claude/skills/run/drive.mjs, which is the only check that drives the real app.
+  ok("there is ONE title lookup, and it awaits the fetch",
+     /const resolveTitle = useCallback\(async \(trackId: string\)/.test(multiPage)
+       && /let lib = \(await libraryPromiseRef\.current\) \?\? libraryRef\.current/.test(multiPage)
+       && /if \(!lib\.some\(\(e\) => e\.id === trackId\)\) lib = await refreshLibrary\(\)/.test(multiPage),
+     "three sites each resolved titles their own way, and two read the ref without awaiting");
+  ok("nothing reads libraryRef opportunistically any more",
+     !/libraryRef\.current\.find\(/.test(multiPage),
+     "a bare read wrote `title: <rawId>` into the metadata cache, and that record outlives the session");
+  ok("a slot still showing a bare id gets re-resolved",
+     /e\.title === e\.slot\.trackId && !titleRetriedRef\.current\.has\(e\.slot\.trackId\)/.test(multiPage),
+     "the old back-fill only fired when `library` changed, so a late slot kept the raw id forever");
+  ok("the repair cannot loop",
+     /titleRetriedRef/.test(multiPage) && /return changed \? next : prev;/.test(multiPage),
+     "setEntries always hands back a new array, so an unresolvable id would retrigger its own effect");
+}
+
 section("12n. a Bandcamp track is a track like any other");
 {
   // The whole pipeline used to assume an 11-character YouTube id that could be turned back

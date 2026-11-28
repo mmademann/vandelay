@@ -359,6 +359,8 @@ export function MultiPage() {
   const [library, setLibrary] = useState<{ id: string; title: string }[]>([]);
   const libraryRef = useRef<{ id: string; title: string }[]>([]);
   const libraryPromiseRef = useRef<Promise<{ id: string; title: string }[]> | null>(null);
+  /** Track ids already retried for a title, so an unnameable track is not chased forever. */
+  const titleRetriedRef = useRef<Set<string>>(new Set());
   const [stemsLibrary, setStemsLibrary] = useState<{ id: string; title: string }[]>([]);
 
   const entriesRef = useRef(entries);
@@ -585,6 +587,19 @@ export function MultiPage() {
 
   useEffect(() => { refreshLibrary(); }, [refreshLibrary]);
 
+  /**
+   * A track's title, or its id if the server has none.
+   *
+   * One lookup, used everywhere a title is needed: waits on the in-flight library fetch, then
+   * refetches once if the id is still unknown (separated in another tab since we mounted).
+   * The raw id is the last resort, never the first answer.
+   */
+  const resolveTitle = useCallback(async (trackId: string): Promise<string> => {
+    let lib = (await libraryPromiseRef.current) ?? libraryRef.current;
+    if (!lib.some((e) => e.id === trackId)) lib = await refreshLibrary();
+    return lib.find((e) => e.id === trackId)?.title ?? trackId;
+  }, [refreshLibrary]);
+
   // Back-fill titles when library loads (race: fast IDB-cached tracks finish before library fetch)
   useEffect(() => {
     if (library.length === 0) return;
@@ -596,6 +611,44 @@ export function MultiPage() {
       }),
     );
   }, [library]);
+
+  /**
+   * Re-resolve any slot still showing its own trackId.
+   *
+   * The back-fill above only fires when `library` changes, so a slot that fell through to the
+   * raw id while the library was *already* loaded kept it for the rest of the session. Random
+   * hit this most, adding several slots at once against one in-flight fetch. Watching the
+   * entries instead means the repair runs whenever a bare id is on screen, whatever put it
+   * there — and refetching covers the case the library genuinely did not have it yet.
+   */
+  useEffect(() => {
+    // One attempt per id. Without this, a track the server genuinely has no title for
+    // refetches on every entries change, and since setEntries always hands back a new array
+    // the effect retriggers itself — a refetch loop for as long as the slot is loaded.
+    const unresolved = entries
+      .filter((e) => e.title === e.slot.trackId && !titleRetriedRef.current.has(e.slot.trackId))
+      .map((e) => e.slot.trackId);
+    if (unresolved.length === 0) return;
+    for (const id of unresolved) titleRetriedRef.current.add(id);
+
+    let cancelled = false;
+    void refreshLibrary().then((lib) => {
+      if (cancelled || !lib?.length) return;
+      setEntries((prev) => {
+        let changed = false;
+        const next = prev.map((e) => {
+          if (e.title !== e.slot.trackId) return e;
+          const title = lib.find((l) => l.id === e.slot.trackId)?.title;
+          if (!title) return e;
+          changed = true;
+          return { ...e, title };
+        });
+        // Same array when nothing moved, so this cannot feed itself a new identity.
+        return changed ? next : prev;
+      });
+    });
+    return () => { cancelled = true; };
+  }, [entries, refreshLibrary]);
 
   // Poll engine running state for Play All / Stop All button
   useEffect(() => {
@@ -805,7 +858,11 @@ export function MultiPage() {
         if (cachedViability === undefined) {
           const viable = computeStemViability(buffer);
           viabilityMapRef.current.set(viabilityKey, viable);
-          const metaTitle = libraryRef.current.find((e) => e.id === slot.trackId)?.title ?? slot.trackId;
+          // Await the in-flight fetch rather than reading the ref opportunistically — the
+          // same rule as the display title. Reading it bare wrote `title: <rawId>` into the
+          // metadata cache whenever a slot decoded before the library resolved, and that
+          // record outlives the session.
+          const metaTitle = await resolveTitle(slot.trackId);
           putTrackMeta({
             ...(cachedMeta ?? { id: slot.trackId, title: metaTitle, duration: buffer.duration, addedAt: Date.now() }),
             stemViability: { ...(cachedMeta?.stemViability ?? {}), [stemRole]: viable },
@@ -920,12 +977,7 @@ export function MultiPage() {
             ? savedRelation
             : undefined;
 
-        // Wait for the in-flight library fetch, then refetch once if this id is still unknown
-        // (separated in another tab after we mounted). Only falls back to the raw id if the
-        // server genuinely has no title for it.
-        let lib = (await libraryPromiseRef.current) ?? libraryRef.current;
-        if (!lib.some((e) => e.id === slot.trackId)) lib = await refreshLibrary();
-        const title = lib.find((e) => e.id === slot.trackId)?.title ?? slot.trackId;
+        const title = await resolveTitle(slot.trackId);
 
         if (cancelled) return;
 
@@ -1023,7 +1075,11 @@ export function MultiPage() {
               if (cancelled) return;
               const key = result?.key ?? null;
               const bpm = result?.bpm;
-              const metaTitle = libraryRef.current.find((e) => e.id === slot.trackId)?.title ?? slot.trackId;
+              // Await the in-flight fetch rather than reading the ref opportunistically — the
+          // same rule as the display title. Reading it bare wrote `title: <rawId>` into the
+          // metadata cache whenever a slot decoded before the library resolved, and that
+          // record outlives the session.
+          const metaTitle = await resolveTitle(slot.trackId);
               // Re-read: several stems of one track analyse concurrently and each would
               // otherwise write a stale copy of the record, dropping the others' results.
               const fresh = (await getTrackMeta(slot.trackId)) ?? cachedMeta;
