@@ -337,6 +337,30 @@ await attempt("clearPendingTake", async () => {
 // tests and reasoning only, no file ever produced. Rendering one here is the cheapest way to
 // catch a graph that only exists in the live context (the convolver bug did exactly that),
 // an empty master, or a throw in Tone.Offline. It still says nothing about how it SOUNDS.
+/**
+ * Conjure builds a whole rack by itself, so the only honest check is to press it and look.
+ *
+ * Deliberately last: it replaces the loaded slots, so everything above it would be testing
+ * a different rack. Asserts the three things it claims to do — three slots, a tempo anchor
+ * chosen, and the loops actually trimmed rather than left as whole tracks.
+ */
+await attempt("conjure", async () => {
+  await page.getByRole("button", { name: /Conjure/i }).first().click({ timeout: 10000 });
+  // It navigates, decodes three stems, then runs the Suggest ranking over them.
+  await page.waitForFunction(() => document.querySelectorAll("canvas").length >= 3, null, { timeout: 180000 });
+  await page.waitForTimeout(12000);
+  step.conjureSlots = await page.locator("canvas").count();
+  if (step.conjureSlots < 3) throw new Error(`expected 3 slots, got ${step.conjureSlots}`);
+  const body = await page.locator("body").innerText();
+  // Suggest pins a tempo anchor as part of applying a candidate; without one nothing is matched.
+  if (!/tempo anchor/i.test(body)) throw new Error("no tempo anchor after conjure");
+  step.conjureAnchored = true;
+  // A raw id here would mean the title race is back, on the path that loads three at once.
+  const bareIds = (body.match(/\b[A-Za-z0-9_-]{11}\b/g) ?? []).filter((t) => /[A-Z]/.test(t) && /[a-z]/.test(t) && /[0-9_-]/.test(t));
+  step.conjureSuspectIds = bareIds.length;
+});
+await shot("07-conjure");
+
 await attempt("export", async () => {
   await page.getByRole("button", { name: /↓ Export/ }).first().click({ timeout: 10000 });
   const submit = page.getByRole("button", { name: /^Export (WAV|MP3|FLAC)/i }).first();

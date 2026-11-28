@@ -54,7 +54,7 @@ import { analyzeAudio, analyzeRegion, rootSemitone, preloadEssentia } from "../l
 import { stretchBuffer } from "../audio/stretchBuffer";
 import { estimateBpm, quantizeToGrid, autoTempoRelation, stretchForRelation, isGridSafeRelation, lockingDelays, snapDelayToTempo } from "../lib/loopSnap";
 import { computeAutoGain, computeStemViability } from "../lib/autoGain";
-import { buildRandomSlots } from "../lib/randomCombinator";
+import { buildConjureSlots } from "../lib/conjureSlots";
 import { SlotStrip } from "../components/multi/SlotStrip";
 import { SlotPicker } from "../components/multi/SlotPicker";
 import { MultiTransport } from "../components/multi/MultiTransport";
@@ -361,6 +361,8 @@ export function MultiPage() {
   const libraryPromiseRef = useRef<Promise<{ id: string; title: string }[]> | null>(null);
   /** Track ids already retried for a title, so an unnameable track is not chased forever. */
   const titleRetriedRef = useRef<Set<string>>(new Set());
+  /** Set by Conjure between navigating and the slots finishing their decode. */
+  const pendingConjureRef = useRef(false);
   const [stemsLibrary, setStemsLibrary] = useState<{ id: string; title: string }[]>([]);
 
   const entriesRef = useRef(entries);
@@ -1989,20 +1991,26 @@ export function MultiPage() {
     }
   }
 
-  function handleRandomSession() {
-    const slots = buildRandomSlots(stemsLibrary, viabilityMapRef.current);
-    if (!slots) return;
-    // A random rack is not the previously loaded session, so drop the label.
+  /**
+   * Conjure: three stems that fit, loaded and then set up by Suggest.
+   *
+   * This was "Random", which shuffled the library — so the rack it produced was a coin flip
+   * and nothing about it was matched. The two halves are deliberately separate: picking is
+   * the only part that has to work from cached metadata, because a library-wide search
+   * cannot decode hundreds of stems; everything after the slots are loaded reuses the
+   * Suggest ranking, which has real buffers and so can choose loops, phase and tone.
+   *
+   * No key anchor is pre-pinned here, unlike Random. Suggest decides both anchors, and
+   * seeding one beforehand only constrained the ranking it was about to produce.
+   */
+  async function handleConjure() {
+    const metas = await getAllTrackMeta();
+    const slots = buildConjureSlots(stemsLibrary, metas, viabilityMapRef.current);
+    if (!slots) { setSuggestNote("need more separated tracks"); return; }
+    // A conjured rack is not the previously loaded session, so drop the label.
     setActiveSessionName(null);
-    const uuids = slots.map(() => crypto.randomUUID());
-    const param = slots.map((s, i) => `${uuids[i]}:${s.trackId}:${s.stemName}`).join(",");
-    // Prefer pitched stems as anchor — drums have no key so avoid them
-    const anchorPriority = ["vocals", "bass", "other", "drums"];
-    const anchorIdx = anchorPriority.reduce((best, stemName) => {
-      if (best !== -1) return best;
-      return slots.findIndex((s) => s.stemName === stemName);
-    }, -1);
-    pendingReferenceIdRef.current = uuids[anchorIdx === -1 ? 0 : anchorIdx];
+    const param = slots.map((s) => `${crypto.randomUUID()}:${s.trackId}:${s.stemName}`).join(",");
+    pendingConjureRef.current = true;
     navigate(`/?slots=${param}`);
   }
 
@@ -2381,6 +2389,33 @@ export function MultiPage() {
     setSuggestions(ranked);
     setSuggestNote(ranked.length === 0 ? "could not read enough tempos" : null);
   }
+
+  /**
+   * The second half of Conjure, once the slots it navigated to have decoded.
+   *
+   * It has to be an effect rather than an await inside `handleConjure`: the slots load in
+   * the URL reconciler, which runs on the navigation, so there is nothing to await from the
+   * handler. Waiting on `entries` is also what makes this work for a three-slot rack where
+   * one stem decodes seconds after the others.
+   *
+   * `handlePickSuggestion(0)` rather than applying the candidate directly, so a conjured
+   * rack lands in exactly the state a hand-picked suggestion does — same undo snapshot, same
+   * note, same index — and the panel beside it can step through the rest of the ranking.
+   */
+  useEffect(() => {
+    if (!pendingConjureRef.current) return;
+    if (entries.length === 0) return;
+    if (entries.some((e) => e.loading || !e.sourceBuffer)) return;
+    pendingConjureRef.current = false;
+    let cancelled = false;
+    void (async () => {
+      await handleComputeSuggestions();
+      if (cancelled || suggestionsRef.current.length === 0) return;
+      await handlePickSuggestion(0);
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entries]);
 
   /** Apply one proposal by index, snapshotting the user's own rack the first time. */
   async function handlePickSuggestion(i: number) {
@@ -2835,7 +2870,7 @@ export function MultiPage() {
           gridNote={gridNote}
           onDismissGridNote={() => setGridNote(null)}
           tempoAnchorId={tempoAnchorId}
-          onRandomSession={handleRandomSession}
+          onRandomSession={handleConjure}
           randomDisabled={stemsLibrary.length < 2}
         />
     </div>

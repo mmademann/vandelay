@@ -197,7 +197,10 @@ web/src/
     multiSettings.ts    MultiSlot/Session types, per-slot localStorage CRUD, named sessions, anchor key, throw settings
     multiExport.ts      MultiExportFile type, buildExport/saveExportToServer/loadExportFromServer/applyImport — full state backup to server
     vibePresets.ts       GENRE_PRESETS (Dub/Lo-fi/Ambient/Dry × stem role), STEM_AUTO_PRESETS, randomizeEffects(), RANDOMIZE_RANGES
-    randomCombinator.ts  buildRandomSlots() — picks one stem role per track from library, skipping non-viable stems
+    conjureSlots.ts      buildConjureSlots() — picks THREE stems that fit, scored on cached key + BPM from
+                         trackMetaCache using Suggest's own keyDistance/stretchCost. Replaced randomCombinator,
+                         which shuffled. Picking is metadata-only (a library-wide search cannot decode); the
+                         rack is then set up by the normal Suggest path once the buffers exist.
     audioAnalysis.ts     Web Worker manager for Essentia — analyzeAudio(), rootSemitone(), preloadEssentia()
     loopSnap.ts          snapLoop(), quantizeToGrid(), phaseShiftLoop(), estimateBpm(), DELAY_DIVISIONS, PHASE_DIVISIONS, TEMPO_RELATIONS + autoTempoRelation()/stretchForRelation()/stepTempoRelation()
     trackMetaCache.ts    IndexedDB track metadata including detectedKey/detectedBpm
@@ -205,7 +208,7 @@ web/src/
 
 ## Multi UI layout (current)
 
-**Transport bar** (top): `Session <name>` button (names the active session; falls back to `Sessions (N)`) · `▶ Play All` / `⏸ Pause All` (+ `Fade` half) · `⏮` (Rewind All) · `● Rec` · master speed slider · `✨ Suggest` (floating panel: ranked whole-rack proposals, saved versions, undo) · `⚓ Match All` (keys then tempos — the order that holds; the two below are the single-dimension fallbacks) · `↻ Match Keys` · `↻ Match Tempos` (with an inline result chip after quantizing) · `↻ Re-match N` (only while slots are stale) · `auto-match on/off` · `↓ Export` (floating panel) · `⚄ Random` · `↯ Throw` (floating panel)
+**Transport bar** (top): `Session <name>` button (names the active session; falls back to `Sessions (N)`) · `▶ Play All` / `⏸ Pause All` (+ `Fade` half) · `⏮` (Rewind All) · `● Rec` · master speed slider · `✨ Suggest` (floating panel: ranked whole-rack proposals, saved versions, undo) · `⚓ Match All` (keys then tempos — the order that holds; the two below are the single-dimension fallbacks) · `↻ Match Keys` · `↻ Match Tempos` (with an inline result chip after quantizing) · `↻ Re-match N` (only while slots are stale) · `auto-match on/off` · `↓ Export` (floating panel) · `✦ Conjure` · `↯ Throw` (floating panel)
 
 The π home link at the far left empties the rack — it navigates to a bare `/`, and the reconciler unloads every slot while an effect clears the session label. A separate `Clear` button did exactly this and was removed as a duplicate.
 
@@ -228,6 +231,24 @@ The π home link at the far left empties the rack — it navigates to a bare `/`
 ```
 
 Slot IDs are UUIDs generated at runtime, not derived from trackId+stemName. Parser: token with colon = stem slot; bare token = full track. Full track audio loaded from `/api/audio/{trackId}` (shared cache with single/mix pages).
+
+## Conjure (was Random)
+
+Two halves, deliberately separate. **Picking** runs on cached metadata only
+(`getAllTrackMeta` → `buildConjureSlots`), because a library-wide search cannot decode
+hundreds of stems; it scores key distance and stretch cost with Suggest's own helpers so the
+pick and the ranking that follows cannot disagree, and takes one drums, one bass and one of
+vocals/other from three different records. **Setup** waits for the decode (an effect on
+`entries`, not an await — the slots load in the URL reconciler) and then goes through
+`handleComputeSuggestions` + `handlePickSuggestion(0)`, so a conjured rack lands in exactly
+the state a hand-picked suggestion does: same undo snapshot, same note, and the panel can
+step through the rest of the ranking.
+
+The seed is random, the partners are not: it starts from a random drum stem and chooses the
+best fit for *it*, so pressing twice gives a different rack without giving a worse one.
+
+No key anchor is pre-pinned — Suggest chooses both anchors, and seeding one only constrained
+the ranking about to run. That was the old Random behaviour.
 
 ## Testing
 
@@ -521,7 +542,7 @@ Traps that have each actually bitten:
 - **Named session load vs. per-slot autosave**: two separate systems. `pendingSessionSlotsRef` in `MultiPage.tsx` stages session slot data before navigation so the URL reconciler reads from the session snapshot, not per-slot autosave. `isReference` is stored in named sessions only, not per-slot autosave.
 - **Throw reverb decay changes require `reverb.generate()`** — debounced 300ms in `multiEngine.setThrowSettings`.
 - **youtu.be short-link parsing**: `extractVideoId()` in `SlotPicker.tsx` handles both `youtube.com/watch?v=ID` and `youtu.be/ID` formats.
-- **Viability map**: `viabilityMapRef` in `MultiPage` tracks `"trackId:stemName" → boolean` for whether a stem has meaningful audio (via `computeStemViability`). Used by `buildRandomSlots` to skip dead stems in RANDOM sessions. Populated lazily as stems load — absence means uncached (included), `false` means explicitly non-viable (skipped).
+- **Viability map**: `viabilityMapRef` in `MultiPage` tracks `"trackId:stemName" → boolean` for whether a stem has meaningful audio (via `computeStemViability`). Used by `buildConjureSlots` to skip dead stems. Populated lazily as stems load — absence means uncached (included), `false` means explicitly non-viable (skipped).
 - **`SlotStrip.update()` vs `onChange()`**: always call the local `update()` function (engine + state + persist) not `onChange()` directly (state only) when changing slot properties from within SlotStrip.
 - **`rawContext.createConvolver()` required in offline context**: always use `Tone.getContext().rawContext.createConvolver()`, not `Tone.getContext().createConvolver()`. The latter delegates silently in the live context but breaks in `Tone.Offline()`, so spring reverb drops from exports. See `multiChain.ts`.
 - **Tone.js context config is module-level in `multiEngine.ts`**: `Tone.setContext(new Tone.Context({ latencyHint: "playback", lookAhead: 0.3, updateInterval: 0.08 }))` runs before any imports that create nodes. Do not move it or duplicate it — must stay at the very top of that file.

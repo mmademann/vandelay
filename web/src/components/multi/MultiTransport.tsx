@@ -1118,15 +1118,19 @@ export function MultiTransport({ masterSettings, slotCount, referenceSlotId, act
           </div>
         )}
 
-        {/* Random session */}
+        {/* Conjure. Was "Random", and the name was the honest description of what it did:
+            shuffle the library and hope. Everything needed to do better was already
+            measured — a key and a tempo per stem in the metadata cache — so it now picks
+            three that fit, then hands the loaded rack to the same Suggest ranking the
+            panel beside it uses, which chooses the loops, phases and tone. */}
         <button
           type="button"
           onClick={onRandomSession}
           disabled={randomDisabled}
           className="shrink-0 rounded px-3 py-1.5 text-xs font-bold uppercase tracking-wide bg-muted/80 text-foreground/70 transition hover:text-foreground hover:bg-muted disabled:opacity-30"
-          title="Build a random session from stems library"
+          title="Build a rack from three stems that fit — picked on key and tempo, then loops, phase and tone chosen by Suggest, and keys and tempos matched"
         >
-          ⚄ Random
+          ✦ Conjure
         </button>
 
         {/* Chop gets its own control rather than living inside Throw's panel. Both are

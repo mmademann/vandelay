@@ -857,6 +857,36 @@ section("12l. an uploaded file is a track like any other");
      "a header cannot carry the non-ASCII characters real filenames have");
 }
 
+section("12r. Conjure decides, it does not shuffle");
+{
+  const conjure = read("lib/conjureSlots.ts");
+  // The button it replaces knew nothing about key or tempo, so most racks it built were
+  // thrown away. Everything needed was already cached per stem and simply unread.
+  ok("picking is scored on key and stretch, using the same helpers Suggest ranks with",
+     /import \{ keyDistance, stretchCost \} from "\.\/suggestSetup"/.test(conjure)
+       && /function pairCost/.test(conjure),
+     "a second scoring scheme would let the pick and the ranking that follows it disagree");
+  ok("an unknown key or tempo is a penalty, not a free pass",
+     /kd === null \? 3 : kd/.test(conjure) && /: 2;/.test(conjure),
+     "scoring absence as zero made unanalysed stems win every time — the opposite of informed");
+  ok("three slots, one per role, and never two from one record",
+     /const ROLE_SLOTS: StemName\[\]\[\] = \[/.test(conjure)
+       && /chosen\.some\(\(c\) => c\.trackId === cand\.trackId\)/.test(conjure),
+     "a rack of three stems off one track is not a combination");
+  ok("it reads cached metadata rather than decoding the library",
+     /const metas = await getAllTrackMeta\(\);/.test(multiPage)
+       && /buildConjureSlots\(stemsLibrary, metas, viabilityMapRef\.current\)/.test(multiPage),
+     "a library-wide search cannot decode hundreds of stems to find three");
+  ok("the setup half waits for the decode, then goes through the normal Suggest path",
+     /if \(!pendingConjureRef\.current\) return;/.test(multiPage)
+       && /if \(entries\.some\(\(e\) => e\.loading \|\| !e\.sourceBuffer\)\) return;/.test(multiPage)
+       && /await handlePickSuggestion\(0\);/.test(multiPage),
+     "applying the candidate directly would skip the undo snapshot and leave the panel out of step");
+  ok("no key anchor is pre-pinned",
+     !/pendingReferenceIdRef\.current = uuids/.test(multiPage),
+     "Suggest chooses both anchors; seeding one only constrains the ranking about to run");
+}
+
 section("12q. a slot never settles for showing its own trackId");
 {
   // This has come back more than once. The failure is a race — a slot decodes before the
