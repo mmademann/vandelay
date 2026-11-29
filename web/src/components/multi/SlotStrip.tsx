@@ -10,9 +10,13 @@ import {
 } from "../../lib/multiSettings";
 import { DRY_EFFECTS, type StemName } from "../../audio/dubEngine";
 import {
+  clearMelody,
   euclid,
+  makeFigure,
+  makeMelody,
   makePulse,
   rotatedSteps,
+  PULSE_CELL_BEATS,
   PULSE_RATES,
   PULSE_RELEASE_MAX,
   PULSE_RESOLUTIONS,
@@ -541,6 +545,26 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
     setPulse({
       steps: euclid(want, n).map((on) => ({ on, mode: "hit" as const, level: 1, lengthSteps: 1 })),
     });
+  }
+
+  /**
+   * Resize the loop to a whole number of BEATS of the anchor's bar.
+   *
+   * Beats, not bars, and odd counts allowed: a three-beat loop against a four-beat one at
+   * the same tempo slides apart and meets again after twelve. That is the phasing those
+   * records are built on, and unlike the 3:4 tempo relation it resamples nothing — both
+   * slots play at their natural speed and simply disagree about where the bar ends.
+   *
+   * Off rawGridBpm, the anchor's bar in THIS slot's file timebase (invariant 28a): loop
+   * bounds are buffer positions, so a beat measured in heard time would be wrong by exactly
+   * the playback rate.
+   */
+  function setCellBeats(beats: number) {
+    if (!rawGridBpm || !buffer) return;
+    const beatSec = 60 / rawGridBpm;
+    const end = Math.min(buffer.duration, slot.loopStart + beats * beatSec);
+    if (!(end > slot.loopStart + 0.05)) return;
+    update({ loopEnd: end });
   }
 
   function setPulse(patch: Partial<PulseSettings>) {
@@ -1512,6 +1536,54 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
               className="rounded border border-border/55 bg-muted/60 px-1 py-0.5 text-[10px] text-foreground/70">
               {PULSE_RESOLUTIONS.map((r) => <option key={r} value={r}>{r}/bar</option>)}
             </select>
+            {/* Loop length in beats. Lives in the pulse lane rather than beside Snap because
+                it is only interesting when something is playing a figure over it. */}
+            <span className="flex items-center overflow-hidden rounded border border-border/55">
+              <span className="bg-muted/40 px-1 py-0.5 text-[9px] uppercase tracking-wider text-foreground/36">cell</span>
+              {PULSE_CELL_BEATS.map((b) => (
+                <button key={b} type="button"
+                  onClick={() => setCellBeats(b)}
+                  disabled={!rawGridBpm}
+                  className={cn("px-1.5 py-0.5 text-[10px] font-mono tabular-nums transition",
+                    "bg-muted/60 text-foreground/54 hover:text-foreground",
+                    !rawGridBpm && "opacity-30 cursor-not-allowed")}
+                  title={`Loop ${b} beats. Odd lengths slide against the other stems and meet again later — no stretch, no pitch change.`}>
+                  {b}
+                </button>
+              ))}
+            </span>
+            {/* The line between articulating a track and playing it. Straight re-attacks the
+                music where it already is; Figure plays the same material in another order;
+                Melody transposes each step by a scale degree, so it cannot land on a wrong
+                note whatever the key anchor does. */}
+            <span className="flex items-center overflow-hidden rounded border border-border/55">
+              <button type="button"
+                onClick={() => setPulse(
+                  slot.pulse!.sliceSource === "figure"
+                    ? { sliceSource: "straight" }
+                    : makeFigure(slot.pulse!),
+                )}
+                className={cn("px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide transition",
+                  slot.pulse.sliceSource === "figure"
+                    ? "bg-sky-500/25 text-sky-200"
+                    : "bg-muted/60 text-foreground/54 hover:text-foreground")}
+                title="Rearrange the slices into an order the source never played. Press again to go back to playing it straight.">
+                figure
+              </button>
+              <button type="button"
+                onClick={() => setPulse(
+                  slot.pulse!.steps.some((st) => st.degree !== undefined)
+                    ? clearMelody(slot.pulse!)
+                    : makeMelody(slot.pulse!),
+                )}
+                className={cn("border-l border-border/55 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide transition",
+                  slot.pulse.steps.some((st) => st.degree !== undefined)
+                    ? "bg-sky-500/25 text-sky-200"
+                    : "bg-muted/60 text-foreground/54 hover:text-foreground")}
+                title="Transpose each step by a scale degree, so the figure becomes a melody. Degrees, not notes — it follows the key anchor and cannot play a wrong one.">
+                melody
+              </button>
+            </span>
             <span className="ml-auto text-[9px] text-foreground/36">click a step · alt-click for gate</span>
           </div>
 
@@ -1549,6 +1621,25 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
             <Knob label="Tail" value={slot.pulse.release} min={0.01} max={PULSE_RELEASE_MAX} step={0.01} defaultValue={0.25} size={36}
               displayValue={`${Math.round(slot.pulse.release * 1000)}ms`}
               onChange={(v) => setPulse({ release: v })} />
+            {/* Named for what it does to the ear. "Drift" is the one word everyone uses for
+                this and it needs no unit beside it — the number is steps per bar, which
+                means nothing until you hear it move. */}
+            {/* The long pulse: voices swelling in and out over tens of bars, which is most
+                of what Music for 18 Musicians and the Yoshimura records are doing. 0 = off,
+                and the offset is set per slot by Pulse Rack so they do not all breathe
+                together. */}
+            <Knob label="Swell" value={slot.pulse.breathe?.bars ?? 0} min={0} max={32} step={1} defaultValue={0} size={36}
+              displayValue={slot.pulse.breathe ? `${slot.pulse.breathe.bars} bars` : "off"}
+              onChange={(v) => setPulse({
+                breathe: v < 1 ? null : {
+                  bars: Math.round(v),
+                  depth: slot.pulse!.breathe?.depth ?? 0.8,
+                  offsetBars: slot.pulse!.breathe?.offsetBars ?? 0,
+                },
+              })} />
+            <Knob label="Drift" value={slot.pulse.drift} min={-0.5} max={0.5} step={0.005} defaultValue={0} size={36}
+              displayValue={slot.pulse.drift === 0 ? "off" : `${slot.pulse.drift > 0 ? "+" : ""}${slot.pulse.drift.toFixed(3)}`}
+              onChange={(v) => setPulse({ drift: v })} />
           </div>
         </div>
       )}

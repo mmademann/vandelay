@@ -76,7 +76,15 @@ export interface PulseSettings {
   rotate: number;
   /** Rotate one more step every N bars, so the figure itself evolves. 0 = never. */
   rotateEveryBars: number;
-  /** Steps per loop pass the playhead walks, signed. Piano Phase. 0 = off. */
+  /**
+   * Steps of displacement per bar, signed. Piano Phase. 0 = off.
+   *
+   * It moves the PATTERN, not the audio: the figure slides earlier or later against every
+   * other slot and eventually comes back round, which is the effect those records are built
+   * on. Drifting the playhead instead was the other option and it is a different thing —
+   * that resamples where the slot is in its loop, and the whole rack is already matched to
+   * sit together there.
+   */
   drift: number;
   /** Slow swell over `bars`, offset per slot so voices breathe at different times. */
   breathe: { bars: number; depth: number; offsetBars: number } | null;
@@ -115,6 +123,17 @@ export const PULSE_RESOLUTIONS: PulseResolution[] = [8, 12, 16, 24, 32, 48, 64];
  * figure plays twice or eight times as fast with every hit landing where it should.
  */
 export const PULSE_RATES = [0.25, 0.5, 1, 2, 4, 8];
+
+/**
+ * Loop lengths, in beats of the anchor's bar, for the cell buttons.
+ *
+ * The odd ones are the point. Three beats against four at the SAME tempo slide apart and
+ * realign after twelve, which is the phasing in Music for 18 Musicians — and unlike the 3:4
+ * tempo relation it costs no stretch and no pitch change, because nothing is being
+ * resampled. Both loops play at their natural speed and simply disagree about where the bar
+ * ends.
+ */
+export const PULSE_CELL_BEATS = [2, 3, 4, 5, 6, 7, 8];
 
 /** Rack-level defaults a newly pulsified slot starts from. */
 export interface PulseDefaults {
@@ -312,6 +331,61 @@ export function makePulse(opts: Partial<PulseDefaults> & Partial<PulseSettings> 
   };
 }
 
+/**
+ * Rearrange a figure's slices into a shape the source never played.
+ *
+ * Each ON step is given a slice taken from a DIFFERENT step of the loop, chosen from the
+ * detected attacks where there are any. This is the line between a pattern that articulates
+ * a track and an instrument playing it: `straight` re-attacks the music where it already
+ * is, `figure` plays the same material in another order.
+ *
+ * Seeded off the pattern, so pressing it twice on the same figure gives the same answer and
+ * an export matches what was heard.
+ */
+export function makeFigure(pulse: PulseSettings, hitCount = 4): PulseSettings {
+  const n = pulse.steps.length;
+  if (n === 0) return pulse;
+  const pool = Math.max(1, Math.min(n, hitCount));
+  return {
+    ...pulse,
+    sliceSource: "figure",
+    steps: pulse.steps.map((st, i) => {
+      if (!st.on) return st;
+      // A small set of slices reused across the bar, not a different one per step: a figure
+      // is a few notes in an order, and sixteen unrelated slices is a shuffle.
+      const pick = Math.abs(Math.round(stepJitter(pulse.seed, i, 3) * pool)) % pool;
+      return { ...st, sliceStep: Math.floor((pick * n) / pool) };
+    }),
+  };
+}
+
+/**
+ * Give a figure a melody, in scale degrees.
+ *
+ * Degrees rather than semitones, the same choice the hardware sequencer makes (invariant
+ * 38): the figure follows the key anchor wherever it goes and no step can be a wrong note,
+ * which matters because these are slices of someone else's record and the "right" note is
+ * not something you can dial by ear mid-pattern.
+ */
+export function makeMelody(pulse: PulseSettings, spread = 4): PulseSettings {
+  return {
+    ...pulse,
+    steps: pulse.steps.map((st, i) => {
+      if (!st.on) return st;
+      const d = Math.round(stepJitter(pulse.seed, i, 11) * spread);
+      return { ...st, degree: d };
+    }),
+  };
+}
+
+/** Clear every step's transpose, back to the source's own pitch. */
+export function clearMelody(pulse: PulseSettings): PulseSettings {
+  return {
+    ...pulse,
+    steps: pulse.steps.map(({ degree: _drop, ...st }) => st),
+  };
+}
+
 /** Merge a stored pattern with the defaults and clamp it — invariant 3. */
 export function sanitizePulse(raw: unknown): PulseSettings | undefined {
   if (!raw || typeof raw !== "object") return undefined;
@@ -348,7 +422,7 @@ export function sanitizePulse(raw: unknown): PulseSettings | undefined {
     bedLevel: clamp(p.bedLevel ?? DEFAULT_PULSE.bedLevel, 0, 1),
     rotate: Math.round(p.rotate ?? 0),
     rotateEveryBars: clamp(Math.round(p.rotateEveryBars ?? 0), 0, 64),
-    drift: clamp(p.drift ?? 0, -1, 1),
+    drift: clamp(p.drift ?? 0, -0.5, 0.5),
     breathe,
     enterAtBar: clamp(Math.round(p.enterAtBar ?? 0), 0, 256),
     jitter: clamp(p.jitter ?? 0, 0, 1),
@@ -542,9 +616,20 @@ export function planPulseStep(opts: {
   const snapped = opts.buffer ? nearestZeroCrossing(opts.buffer, pos) : pos;
   if (snapped > loopStart && snapped < loopEnd) pos = snapped;
 
+  /**
+   * Drift accumulates with the bar count, so the displacement grows and the figure walks.
+   *
+   * A constant offset would just be rotation, which already has its own control. The slide
+   * is the point: at 0.05 steps a bar a voice takes twenty bars to move one step and a full
+   * pattern length to come back to where it started.
+   */
+  const drifted = pulse.drift !== 0
+    ? i * stepHeardSec * (1 + pulse.drift / pulse.stepsPerBar)
+    : i * stepHeardSec;
+
   return {
     mode: step.mode,
-    at: i * stepHeardSec + timing,
+    at: drifted + timing,
     level: clamp(step.level * levelJit * breatheLevel(pulse, i), 0, 1),
     heardLen: Math.max(0.02, step.lengthSteps * stepHeardSec),
     pos: Math.max(loopStart, Math.min(loopEnd - 0.005, pos)),

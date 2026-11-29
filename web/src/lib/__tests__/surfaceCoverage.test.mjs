@@ -2668,7 +2668,7 @@ section("14. Pulse — a pattern is data, not a gesture");
      + "the same steps in different orders");
 
   ok("patterns are copied per slot, never shared",
-     /makePulse\(\{ \.\.\.d, rotate: i \* spread \}\)/.test(multiPage),
+     /makePulse\(\{\s*\.\.\.d,\s*rotate: i \* spread,/.test(multiPage),
      "'one master figure rotated per voice' is what the generator DOES, not a structure to "
      + "keep in sync. A shared pattern object would need syncing, would orphan on removal, "
      + "and would stop a slot's figure being editable on its own");
@@ -2736,6 +2736,27 @@ section("14. Pulse — a pattern is data, not a gesture");
      "a fixed trim is right at exactly one density: sixty-four hits a second is twenty "
      + "voices summing into the same reverb, and the tail distorts long before the dry "
      + "signal does. Square root because voices sum incoherently");
+
+  ok("voices slide and breathe rather than repeating exactly",
+     /const drifted = pulse\.drift !== 0/.test(pulse)
+       && /export function breatheLevel/.test(pulse)
+       && /export const PULSE_CELL_BEATS/.test(pulse)
+       && /function setCellBeats/.test(slotStrip)
+       && /enterAtBar: i \* 2/.test(multiPage),
+     "a pattern on its own repeats exactly, forever. Drift accumulates with the bar count "
+     + "so the figure walks and comes back; odd cell lengths slide against each other with "
+     + "no stretch and no pitch change, which the 3:4 tempo relation cannot do; the swell is "
+     + "the long pulse those records are mostly made of; and staggered entries mean the rack "
+     + "arrives instead of switching on");
+
+  ok("a figure's pitch is scale degrees, never semitones",
+     /export function makeFigure/.test(pulse) && /export function makeMelody/.test(pulse)
+       && /MINOR_PENT/.test(pulse) && /export function degreeSemitones/.test(pulse)
+       && /stepJitter\(pulse\.seed/.test(pulse),
+     "invariant 38's rule, for the same reason: a step holding a degree follows the key "
+     + "anchor wherever it goes and cannot be a wrong note, which matters most here because "
+     + "these are slices of someone else's record. Both generators are seeded off the "
+     + "pattern, so pressing twice gives the same answer and an export matches what played");
 
   ok("the lane draws the pattern as it SOUNDS",
      /rotatedSteps\(slot\.pulse\.steps, slot\.pulse\.rotate\)/.test(slotStrip),

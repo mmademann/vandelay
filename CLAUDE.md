@@ -585,9 +585,16 @@ Traps that have each actually bitten:
     bed that never stops — untrimmed, the slot's own reverb is driven far harder than
     straight playback and the tail distorts.
 
-    Spec and the decisions behind it: `docs/pulse-mode.md`. Built: hit + gate, pool, Euclid,
-    rotation, bed, onset snapping, band split, export, the drumless picker and transient
-    scoring. Not yet: figure mode, per-step degrees, unequal cells, drift, staggered entry.
+    **Nothing repeats exactly.** `drift` accumulates with the bar count so a figure walks
+    against the rack and comes back; `PULSE_CELL_BEATS` sets a loop to an odd number of
+    beats, which slides against a four-beat one at the SAME tempo and costs no stretch and
+    no pitch change (the 3:4 tempo relation cannot do that); `breatheLevel` is the long
+    swell those records are mostly made of; `enterAtBar` staggers entries so a rack arrives
+    rather than switching on. `makeFigure` reorders the slices into something the source
+    never played and `makeMelody` transposes each step by a SCALE DEGREE — invariant 38's
+    rule, and both are seeded off the pattern so an export matches what played.
+
+    Spec and the decisions behind it: `docs/pulse-mode.md`. All five phases are built.
 
 ## Known gotchas
 

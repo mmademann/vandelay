@@ -2928,7 +2928,19 @@ export function MultiPage() {
     const d = masterSettings.pulseDefaults ?? DEFAULT_PULSE_DEFAULTS;
     const spread = Math.max(1, Math.floor(d.n / Math.max(1, list.length)));
     list.forEach((e, i) => {
-      const pulse = makePulse({ ...d, rotate: i * spread });
+      /**
+       * Staggered entries and offset swells, so the rack arrives rather than switching on.
+       *
+       * Voices coming in one at a time over the first bars is the Reich canon form, and it
+       * is one number per slot. The swell offset is spread the same way — three voices all
+       * breathing in time is one voice getting louder, which is not the effect.
+       */
+      const pulse = makePulse({
+        ...d,
+        rotate: i * spread,
+        enterAtBar: i * 2,
+        breathe: { bars: 16 + i * 4, depth: 0.55, offsetBars: i * 5 },
+      });
       const tilt = bandTiltFor(i);
       /**
        * Pulse Rack writes the tone it needs, not just the pattern.
