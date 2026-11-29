@@ -8,6 +8,17 @@ import { disposeDualReverb, synthesizeSpringImpulse } from "./reverbSlot";
 import { createMultiEffectsChain, applyMultiEffectsChain, type MultiEffectsChain } from "./multiChain";
 import type { MultiSlot, MultiMasterSettings, ThrowSettings, ChopMode } from "../lib/multiSettings";
 import { DEFAULT_THROW_SETTINGS, DEFAULT_CHOP_SETTINGS } from "../lib/multiSettings";
+import {
+  PULSE_VOICES,
+  PULSE_BUS_TRIM,
+  PULSE_MIN_STEP_SEC,
+  attackFor,
+  busGainFor,
+  planPulseStep,
+  PULSE_CEILING_DB,
+  stepFileSeconds,
+  type PulseSettings,
+} from "../lib/pulse";
 
 /**
  * Ceiling on the master bus, in dB.
@@ -97,8 +108,66 @@ interface RuntimeSlot extends MultiSlot {
   fadeTarget: number;
   /** Bumped on each seek so stopped slots know to repaint their playhead. */
   seekNonce: number;
+  /**
+   * Pulse pattern, or undefined for a slot that has none.
+   *
+   * The pattern is DATA, not a gesture: unlike Chop it is scheduled from stored steps, so it
+   * survives a reload and the offline render can reproduce it note for note.
+   */
+  pulse?: PulseSettings;
+  /** Parallel bus the pulse voices meet at. Built on the first pattern, like chopPlayer. */
+  pulseBus?: Tone.Gain;
+  pulseVoices?: PulseVoice[];
+  /** Brick wall on the voice bus — see ensurePulseNodes. */
+  pulseLimiter?: Tone.Limiter;
+  /**
+   * Next step this slot owes, counted from the transport's pulse anchor.
+   *
+   * undefined means "work it out from the clock on the next tick" — which is how a slot
+   * joins a running pattern on the grid rather than at step 0: after a chop, a mute, or
+   * being added to a playing rack.
+   */
+  pulseNextStep?: number;
+  /**
+   * What mainGate returns to when nothing is chopping.
+   *
+   * 1 normally; the pattern's bedLevel while one is running. It exists because the chop
+   * crossfade used to hard-code 1 on release, which would have wiped the bed every time a
+   * chop ended on a pulsing slot.
+   */
+  mainLevel: number;
   startOffset: number;
   playing: boolean;
+}
+
+/**
+ * One pulse voice: a player and its own envelope.
+ *
+ * Eight per slot, reused. One player per step was the obvious shape and is the one real
+ * performance trap in this feature — a sixteenth-note pattern creates sixteen players a
+ * second, each with a buffer reference and a GC cost, and a long release means several are
+ * alive at once anyway.
+ */
+/**
+ * One sounding note: a source and its envelope, both disposed when it ends.
+ *
+ * This replaces a pool of reused Tone.Players, which is the obvious design and the one that
+ * actually broke. A Player keeps a state timeline, and restarting one that is still
+ * sounding — which happens constantly at speed — has to cancel the old source, the old
+ * stop and the old envelope at exactly the right times. Any one of those that did not take
+ * left a note playing on, and since nothing in the bookkeeping knew, the slot quietly
+ * accumulated voices until it was a dozen copies of the track at once: clean for a few
+ * seconds, then a wall of noise, with the meter reading +13dB from a source that peaks at
+ * 0.45.
+ *
+ * A ToneBufferSource plays once and is gone. There is no state to get wrong, and a note
+ * that somehow outlives its welcome is still bounded by its own stop time.
+ */
+interface PulseVoice {
+  source: Tone.ToneBufferSource;
+  gain: Tone.Gain;
+  /** Tone time this note is done, for the concurrency cap and the diagnostic. */
+  endsAt: number;
 }
 
 class MultiEngine {
@@ -113,6 +182,15 @@ class MultiEngine {
     throwSettings: { ...DEFAULT_THROW_SETTINGS },
   };
   private running = false;
+  /**
+   * Tone time the rack's downbeat landed — the origin every pulse step is counted from.
+   *
+   * One clock for the whole rack, not one per slot: steps have to agree across slots or the
+   * patterns do not interlock, and per-slot counters drift apart the moment one slot is
+   * muted and restarted.
+   */
+  private pulseAnchorAt = 0;
+  private pulseTimer: ReturnType<typeof setInterval> | null = null;
   private throwDebounceTimer: ReturnType<typeof setTimeout> | null = null;
   private _disposed = false;
 
@@ -130,6 +208,19 @@ class MultiEngine {
    * the throw behaves the way it always did and fires immediately.
    */
   private static readonly THROW_MAX_WAIT_SEC = 1.2;
+
+  /**
+   * Pulse scheduling: a loose timer that schedules every step due in the next horizon.
+   *
+   * Firing a step from the timer itself would put every note where the event loop happened
+   * to be — audibly loose at sixteenths. The same trick the MIDI clock uses (midiOut.ts)
+   * and the same trick the Web Audio metronome has always used: a sloppy timer writing
+   * precise timestamps.
+   */
+  private static readonly PULSE_TICK_MS = 25;
+  private static readonly PULSE_HORIZON = 0.12;
+  /** Entry and exit fade on a stolen voice. Short enough to be an attack, long enough not to click. */
+  private static readonly PULSE_XFADE = 0.003;
 
   /**
    * Ramp a slot's volume so the change is spread evenly across the full duration.
@@ -299,6 +390,7 @@ class MultiEngine {
       fadeUntil: 0,
       fadeTarget: 0,
       seekNonce: 0,
+      mainLevel: 1,
       startOffset: safeLoopStart,
       playing: false,
     };
@@ -318,6 +410,10 @@ class MultiEngine {
       runtime.startOffset = at;
       runtime.playing = true;
     }
+
+    // A restored pattern has to build its nodes and claim the main player's floor, or the
+    // slot loads with the steps in its data and nothing audible to show for it.
+    if (slot.pulse?.on) this.setPulse(slot.id, slot.pulse);
   }
 
   /**
@@ -425,6 +521,7 @@ class MultiEngine {
     slot.throwFilter.disconnect(); slot.throwFilter.dispose();
     if (slot.chopTimer) { clearInterval(slot.chopTimer); slot.chopTimer = null; }
     if (slot.chopPlayer) { slot.chopPlayer.disconnect(); slot.chopPlayer.dispose(); }
+    this.disposePulseNodes(slot);
     slot.mainGate.disconnect(); slot.mainGate.dispose();
     slot.chopGate.disconnect(); slot.chopGate.dispose();
     slot.throwSend.disconnect(); slot.throwSend.dispose();
@@ -494,6 +591,11 @@ class MultiEngine {
     const posBefore = boundsMoved ? this.getSlotPosition(id) : 0;
 
     Object.assign(slot, patch);
+
+    // A pattern is more than a field: it owns the main player's floor, the voice pool and
+    // the scheduler. Routing it here rather than making every caller remember setPulse is
+    // what lets the UI keep using the one update() path it already uses for every knob.
+    if ("pulse" in patch) this.setPulse(id, patch.pulse);
 
     if (patch.pitch !== undefined || patch.speed !== undefined || patch.linkPitch !== undefined) {
       if (slot.playing) {
@@ -627,6 +729,13 @@ class MultiEngine {
    * instant for all of them.
    */
   rewindAll(): void {
+    // Re-anchoring the pattern clock here is what makes Rewind All restart the figures with
+    // the audio instead of leaving them mid-bar against a rewound rack.
+    this.pulseAnchorAt = Tone.now();
+    for (const s of this.slots.values()) {
+      this.releasePulseVoices(s, this.pulseAnchorAt);
+      s.pulseNextStep = undefined;
+    }
     const now = Tone.now();
     for (const slot of this.slots.values()) {
       const target = slot.loopStart + this.phaseOffsetFor(slot);
@@ -786,6 +895,11 @@ class MultiEngine {
     // transport action in here uses now() on purpose, because they are sample-aligning a
     // whole rack and can afford the lead; this one is answering a finger.
     const t = Tone.immediate();
+    // Chop wins. Both want to re-trigger the same slot, and Chop is answering a finger: the
+    // pattern's voices are released and no new steps are scheduled while it is held. On
+    // release pulseNextStep is cleared, so the pattern rejoins on the grid rather than at
+    // the step it was interrupted on.
+    if (slot.pulse?.on) this.releasePulseVoices(slot, t);
     this.crossToChop(slot, true, t);
     cp.start(t, chopStart);
     slot.chopActive = true;
@@ -825,6 +939,8 @@ class MultiEngine {
   private endChop(slot: RuntimeSlot): void {
     if (!slot.chopActive) return;
     slot.chopActive = false;
+    // Rejoin the pattern where the grid has got to, not where it was interrupted.
+    slot.pulseNextStep = undefined;
     if (slot.chopTimer) { clearInterval(slot.chopTimer); slot.chopTimer = null; }
     // Never un-mute before the chop has had a chance to be heard. A tap can arrive inside
     // the crossfade, and scheduling the release behind the start plays it backwards: the
@@ -881,7 +997,9 @@ class MultiEngine {
   private crossToChop(slot: RuntimeSlot, toChop: boolean, now: number): void {
     const x = MultiEngine.CHOP_XFADE;
     for (const [g, target] of [
-      [slot.mainGate, toChop ? 0 : 1],
+      // mainLevel, not 1: a pulsing slot's main player sits at the pattern's bed level, and
+      // returning it to unity on every chop release would quietly wipe the bed.
+      [slot.mainGate, toChop ? 0 : slot.mainLevel],
       [slot.chopGate, toChop ? 1 : 0],
     ] as [Tone.Gain, number][]) {
       g.gain.cancelScheduledValues(now);
@@ -890,9 +1008,290 @@ class MultiEngine {
     }
   }
 
+
+  // ---------------------------------------------------------------------------
+  // Pulse — a stored step pattern that re-attacks the slot on the anchor's grid.
+  //
+  // Chop proved the mechanism (a second source over the same buffer while the main player
+  // runs on silently behind a gate); this schedules it from data instead of from a finger,
+  // and polyphonically, so a note can ring while the next one starts. See
+  // docs/pulse-mode.md.
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Install or clear a slot's pattern.
+   *
+   * Writes the main player's floor immediately rather than waiting for the next step: with a
+   * pattern of nothing but hits, nothing else ever touches mainGate, so a bed set here is
+   * the only thing that makes the stem audible underneath.
+   */
+  setPulse(id: string, pulse?: PulseSettings): void {
+    const slot = this.slots.get(id);
+    if (!slot) return;
+    const on = !!pulse?.on && (pulse?.steps.length ?? 0) > 0;
+    slot.pulse = on ? pulse : undefined;
+    slot.pulseNextStep = undefined;
+
+    const target = on ? pulse!.bedLevel : 1;
+    slot.mainLevel = target;
+    if (!slot.chopActive) {
+      const t = Tone.immediate();
+      slot.mainGate.gain.cancelScheduledValues(t);
+      slot.mainGate.gain.setValueAtTime(slot.mainGate.gain.value, t);
+      slot.mainGate.gain.linearRampToValueAtTime(target, t + 0.02);
+    }
+    if (on) {
+      this.ensurePulseNodes(slot);
+      this.applyPulseTrim(slot);
+      this.startPulseClock();
+    } else {
+      this.releasePulseVoices(slot, Tone.immediate());
+      this.stopPulseClockIfIdle();
+    }
+  }
+
+  getPulse(id: string): PulseSettings | undefined {
+    return this.slots.get(id)?.pulse;
+  }
+
+  /** True while any slot has a live pattern — the UI uses it to show the rack is pulsing. */
+  isPulsing(): boolean {
+    for (const slot of this.slots.values()) if (slot.pulse?.on) return true;
+    return false;
+  }
+
+  private ensurePulseNodes(slot: RuntimeSlot): void {
+    if (slot.pulseBus) return;
+    // Parallel with mainGate and chopGate, into the same chain input, so a pulse inherits
+    // the slot's whole voice — its EQ, grit, delay and reverb. That is the point: the
+    // effects are applied AFTER the pulse is created, so every note rings out past its step.
+    // Trimmed, not unity: the hits add to a bed that never stops, so an untrimmed bus makes
+    // every pulsing slot louder than the same slot playing straight and the master limiter
+    // starts doing the mixing.
+    /**
+     * A ceiling the voices cannot argue with, then the trim.
+     *
+     * The trim is an estimate — it prices how many voices SHOULD overlap from the pattern's
+     * density — and an estimate is the wrong tool for the last few dB before clipping. A
+     * limiter is not: whatever the slices actually do when they sum, the slot hands the
+     * chain something below the ceiling. Per slot rather than relying on the master limiter,
+     * because by the time it reaches the master the damage is already in the stem that
+     * caused it and every other slot gets ducked for it.
+     */
+    const limiter = new Tone.Limiter(PULSE_CEILING_DB).connect(slot.chain.drive);
+    const bus = new Tone.Gain(PULSE_BUS_TRIM).connect(limiter);
+    slot.pulseLimiter = limiter;
+    slot.pulseBus = bus;
+    slot.pulseVoices = [];
+  }
+
+  /**
+   * Set the voice bus to the trim this pattern's density needs.
+   *
+   * Re-applied whenever the pattern or the playback rate changes, because both move the
+   * number of voices overlapping: a figure that was comfortable at x1 is twenty voices deep
+   * at x8, all summing into the same reverb.
+   */
+  private applyPulseTrim(slot: RuntimeSlot): void {
+    if (!slot.pulseBus || !slot.pulse) return;
+    const want = busGainFor(slot.pulse, this.pulseStepHeardSec(slot), slot.player.buffer?.get() ?? null);
+    if (Math.abs(slot.pulseBus.gain.value - want) < 0.002) return;
+    const t = Tone.immediate();
+    slot.pulseBus.gain.cancelScheduledValues(t);
+    slot.pulseBus.gain.setValueAtTime(slot.pulseBus.gain.value, t);
+    slot.pulseBus.gain.linearRampToValueAtTime(want, t + 0.05);
+  }
+
+  private disposePulseNodes(slot: RuntimeSlot): void {
+    for (const v of slot.pulseVoices ?? []) {
+      try { v.source.stop(); } catch { /* ignore */ }
+      v.source.disconnect(); v.source.dispose();
+      v.gain.disconnect(); v.gain.dispose();
+    }
+    slot.pulseVoices = undefined;
+    if (slot.pulseBus) { slot.pulseBus.disconnect(); slot.pulseBus.dispose(); slot.pulseBus = undefined; }
+    if (slot.pulseLimiter) { slot.pulseLimiter.disconnect(); slot.pulseLimiter.dispose(); slot.pulseLimiter = undefined; }
+  }
+
+  private startPulseClock(): void {
+    if (this.pulseTimer || this._disposed) return;
+    this.pulseTimer = setInterval(() => this.pulseTick(), MultiEngine.PULSE_TICK_MS);
+  }
+
+  private stopPulseClockIfIdle(): void {
+    if (!this.pulseTimer) return;
+    if (this.isPulsing() && this.running) return;
+    clearInterval(this.pulseTimer);
+    this.pulseTimer = null;
+  }
+
+  /**
+   * The anchor's bar in THIS slot's buffer seconds, and one step of it.
+   *
+   * phaseBarSec is handed in by the UI for exactly this reason (invariant 28a): the bar has
+   * to be measured in the slot's own file time, because slice positions are buffer offsets
+   * and playback rate does not move them. Falls back to treating the whole loop as one bar,
+   * so a rack with no tempo anchor still pulses.
+   */
+  private pulseStepFileSec(slot: RuntimeSlot): number {
+    const pulse = slot.pulse;
+    if (!pulse) return 0;
+    const loopDur = slot.loopEnd - slot.loopStart;
+    const bar = slot.phaseBarSec && slot.phaseBarSec > 0 ? slot.phaseBarSec : loopDur;
+    return stepFileSeconds(bar, pulse);
+  }
+
+  /**
+   * One step in HEARD seconds — the domain a step actually lands in.
+   *
+   * A step is an event in the room, like a delay, so it divides the bar as heard: file
+   * seconds over the playback rate. Using file time here would make every pattern wrong by
+   * exactly the rate factor, which is the mistake this area of the app has made twice (see
+   * the three time domains in CLAUDE.md).
+   */
+  private pulseStepHeardSec(slot: RuntimeSlot): number {
+    const rate = slotPlaybackRate(slot, this.masterSettings.masterSpeed) || 1;
+    return this.pulseStepFileSec(slot) / rate;
+  }
+
+  private pulseTick(): void {
+    if (!this.running || this._disposed) return;
+    const now = Tone.now();
+    const horizon = now + MultiEngine.PULSE_HORIZON;
+    for (const slot of this.slots.values()) {
+      const pulse = slot.pulse;
+      if (!pulse?.on || !slot.playing || slot.chopActive) continue;
+      const stepSec = this.pulseStepHeardSec(slot);
+      if (!(stepSec > PULSE_MIN_STEP_SEC)) continue;
+      // Speed, pitch and the master dial all move the heard step length, so the trim is
+      // re-checked here rather than only when the pattern changes. applyPulseTrim returns
+      // immediately unless it actually moved.
+      this.applyPulseTrim(slot);
+      // Join on the grid: the step the clock has already reached, never step 0.
+      if (slot.pulseNextStep === undefined) {
+        slot.pulseNextStep = Math.max(0, Math.ceil((now - this.pulseAnchorAt) / stepSec));
+      }
+      // Bounded, not while(true): a tab returning from the background has an hour of steps
+      // owed, and scheduling them all would freeze the thread and fire them at once.
+      for (let guard = 0; guard < 256; guard++) {
+        const i: number = slot.pulseNextStep;
+        const at = this.pulseAnchorAt + i * stepSec;
+        if (at > horizon) break;
+        if (at >= now) this.firePulseStep(slot, pulse, i, at, stepSec);
+        slot.pulseNextStep = i + 1;
+      }
+      // Still behind after the guard — the clock ran away while the tab was hidden. Re-derive.
+      const behind = this.pulseAnchorAt + slot.pulseNextStep! * stepSec;
+      if (behind < now - 1) slot.pulseNextStep = undefined;
+    }
+  }
+
+  private firePulseStep(
+    slot: RuntimeSlot,
+    pulse: PulseSettings,
+    i: number,
+    at: number,
+    stepSec: number,
+  ): void {
+    // Every number about this step comes from planPulseStep, which the offline render also
+    // calls. Deriving them here as well is how live playback and an export of it drift
+    // apart, which is the one failure this whole feature cannot survive (invariant 2).
+    const plan = planPulseStep({
+      pulse,
+      index: i,
+      stepHeardSec: stepSec,
+      stepFileSec: this.pulseStepFileSec(slot),
+      loopStart: slot.loopStart,
+      loopEnd: slot.loopEnd,
+      phaseOffset: this.phaseOffsetFor(slot),
+      hits: slot.hits,
+      buffer: slot.player.buffer?.get() ?? null,
+    });
+    if (!plan) return;
+
+    // The planner answers in the pattern's own timebase; `at` is where that step lands on
+    // this rack's clock, so the jitter it folded in is the difference from i * stepSec.
+    const when = Math.max(Tone.now(), at + (plan.at - i * stepSec));
+    const atk = Math.min(attackFor(pulse, stepSec), plan.heardLen * 0.5);
+
+    if (plan.mode === "gate") {
+      // A tremolo: open the slot's own playhead and let it close back to the bed. Only
+      // sounds percussive on material that already has an attack under the step, which is
+      // why hits exist — but it is nearly free and it keeps the source continuous.
+      if (slot.chopActive) return;
+      const g = slot.mainGate.gain;
+      g.cancelScheduledValues(when);
+      g.setValueAtTime(g.value, when);
+      g.linearRampToValueAtTime(plan.level, when + atk);
+      g.setValueAtTime(plan.level, when + plan.heardLen);
+      g.linearRampToValueAtTime(slot.mainLevel, when + plan.heardLen + pulse.release);
+      return;
+    }
+
+    this.ensurePulseNodes(slot);
+    const buf = slot.player.buffer;
+    const bus = slot.pulseBus;
+    if (!buf || !bus) return;
+
+    const live = slot.pulseVoices ?? (slot.pulseVoices = []);
+    // Retire anything already finished before counting, so the cap reflects what is really
+    // sounding rather than what has ever been started.
+    for (let i = live.length - 1; i >= 0; i--) if (live[i].endsAt <= Tone.now()) live.splice(i, 1);
+    // A hard cap on simultaneous notes. Dropping the newest is the right failure: it is one
+    // missing hit in a pattern dense enough that nobody can count them, where the
+    // alternative is the slot getting louder until it is noise.
+    if (live.length >= PULSE_VOICES) return;
+
+    const rate = slotPlaybackRate(slot, this.masterSettings.masterSpeed) || 1;
+    const voiceRate = rate * plan.rateMul;
+    const endsAt = when + plan.heardLen + pulse.release;
+
+    const gain = new Tone.Gain(0).connect(bus);
+    const source = new Tone.ToneBufferSource({
+      url: buf,
+      playbackRate: voiceRate,
+      fadeOut: MultiEngine.PULSE_XFADE,
+      onended: () => {
+        // The note owns its own teardown. Nothing else has to remember it existed.
+        const list = slot.pulseVoices;
+        if (list) {
+          const i = list.findIndex((v) => v.source === source);
+          if (i >= 0) list.splice(i, 1);
+        }
+        gain.disconnect(); gain.dispose();
+        source.disconnect(); source.dispose();
+      },
+    }).connect(gain);
+
+    const g = gain.gain;
+    g.setValueAtTime(0, when);
+    g.linearRampToValueAtTime(plan.level, when + atk);
+    g.setValueAtTime(plan.level, when + plan.heardLen);
+    g.linearRampToValueAtTime(0, endsAt);
+    // Duration in BUFFER seconds — at a higher rate the same heard length reads more tape.
+    source.start(when, plan.pos, (plan.heardLen + pulse.release) * voiceRate);
+    source.stop(endsAt + MultiEngine.PULSE_XFADE);
+    live.push({ source, gain, endsAt });
+  }
+
+  private releasePulseVoices(slot: RuntimeSlot, at: number): void {
+    for (const v of slot.pulseVoices ?? []) {
+      v.gain.gain.cancelScheduledValues(at);
+      v.gain.gain.setValueAtTime(v.gain.gain.value, at);
+      v.gain.gain.linearRampToValueAtTime(0, at + MultiEngine.PULSE_XFADE);
+      // Each source disposes itself in onended; this only brings that forward.
+      try { v.source.stop(at + MultiEngine.PULSE_XFADE); } catch { /* ignore */ }
+    }
+  }
+
   setHits(id: string, hits: number[]): void {
     const slot = this.slots.get(id);
     if (slot) slot.hits = hits;
+  }
+
+  /** The attack times a slot was given, so an export can snap its slices the same way. */
+  getHits(id: string): number[] | undefined {
+    return this.slots.get(id)?.hits;
   }
 
   /** Tone time an armed throw is waiting for, or 0. Lets the UI show the button as armed. */
@@ -1209,7 +1608,12 @@ class MultiEngine {
       slot.player.start(t, slot.startOffset);
       slot.startedAt = t;
       slot.playing = true;
+      // Re-derive on the next tick, so a slot that was paused rejoins on the rack's grid.
+      slot.pulseNextStep = undefined;
     }
+    // The patterns count from the downbeat, like everything else in the rack.
+    this.pulseAnchorAt = t;
+    if (this.isPulsing()) this.startPulseClock();
     return downbeatMs;
   }
 
@@ -1225,12 +1629,16 @@ class MultiEngine {
         try { slot.player.stop(); } catch { /* ignore */ }
       }
       slot.playing = false;
+      this.releasePulseVoices(slot, now);
+      slot.pulseNextStep = undefined;
     }
     this.running = false;
+    this.stopPulseClockIfIdle();
   }
 
   dispose(): void {
     this._disposed = true;
+    if (this.pulseTimer) { clearInterval(this.pulseTimer); this.pulseTimer = null; }
     if (this.throwDebounceTimer) clearTimeout(this.throwDebounceTimer);
     this.stop();
     for (const slot of this.slots.values()) {
@@ -1262,7 +1670,8 @@ class MultiEngine {
       slot.throwFilter.disconnect(); slot.throwFilter.dispose();
       if (slot.chopTimer) { clearInterval(slot.chopTimer); slot.chopTimer = null; }
       if (slot.chopPlayer) { slot.chopPlayer.disconnect(); slot.chopPlayer.dispose(); }
-      slot.mainGate.disconnect(); slot.mainGate.dispose();
+      this.disposePulseNodes(slot);
+    slot.mainGate.disconnect(); slot.mainGate.dispose();
       slot.chopGate.disconnect(); slot.chopGate.dispose();
       slot.throwSend.disconnect(); slot.throwSend.dispose();
       slot.volume.disconnect(); slot.volume.dispose();

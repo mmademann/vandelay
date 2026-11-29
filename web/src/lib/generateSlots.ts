@@ -42,7 +42,29 @@ const ROLE_SHAPES: StemName[][][] = [
   [["other"], ["vocals"], ["other"]],
 ];
 
-export interface ConjureSlot {
+/**
+ * Shapes for a PULSE rack, which is a different kind of rack and so needs its own.
+ *
+ * No drums, ever. The whole premise of Pulse mode is that the rhythm comes from re-attacking
+ * pitched material, the way six marimbas or an autoharp do it — a drum stem added to that
+ * does not reinforce the pulse, it replaces it, and then you are listening to a beat with
+ * some pads over it.
+ *
+ * Weighted toward `other` because that is where demucs puts the plucked and struck
+ * instruments this works on. One shape in four takes a bass for the low register, and no
+ * shape takes two — a demucs bass stem is mostly sub, and sub has no attack to re-trigger.
+ *
+ * The shapes get the material into the right family; `densityPenalty` then prefers the ones
+ * with attacks in them, which is what separates a marimba part from a tremolo on a drone.
+ */
+const PULSE_SHAPES: StemName[][][] = [
+  [["other"], ["other"], ["vocals"]],
+  [["other"], ["other"], ["other"]],
+  [["other"], ["vocals"], ["other"]],
+  [["other"], ["other"], ["bass"]],
+];
+
+export interface GenerateSlot {
   trackId: string;
   stemName: StemName;
 }
@@ -52,6 +74,8 @@ interface Candidate {
   stemName: StemName;
   key: string | null;
   bpm: number | undefined;
+  /** Attacks per second, or undefined when never measured — see transientDensity. */
+  density: number | undefined;
 }
 
 function shuffle<T>(xs: T[]): T[] {
@@ -72,7 +96,7 @@ function analysisFor(meta: CachedTrackMeta, stemName: StemName): { key: string |
 
 /**
  * How badly two stems disagree. Lower is better; both halves are already the units Suggest
- * ranks whole racks in, so a Conjure pick and a Suggest ranking cannot contradict each other.
+ * ranks whole racks in, so a Generate pick and a Suggest ranking cannot contradict each other.
  *
  * An unknown key or tempo scores as a middling penalty rather than as a free pass. Treating
  * "not measured" as "perfect" made unanalysed stems win every time, which is the opposite of
@@ -85,18 +109,64 @@ function pairCost(a: Candidate, b: Candidate): number {
   return keyPart + tempoPart;
 }
 
-export function buildConjureSlots(
+export function buildGenerateSlots(
   library: { id: string; title: string }[],
   metas: CachedTrackMeta[],
   viabilityMap: Map<string, boolean> = new Map(),
-): ConjureSlot[] | null {
+): GenerateSlot[] | null {
+  return buildSlots(library, metas, viabilityMap, ROLE_SHAPES);
+}
+
+/**
+ * How much a stem's own character counts against it, before any pairing.
+ *
+ * Only Pulse uses this, and it is the difference between the feature working and not: a
+ * pattern on a stem with no attacks is a tremolo on a drone, and no amount of key and tempo
+ * agreement rescues it. Attacks per second is the measurement (`transientDensity`), and it
+ * saturates around 3 — past that the stem is busy enough, and a dense stem is not twice as
+ * good as a moderate one.
+ *
+ * Unmeasured scores as the middle, for the same reason pairCost prices an unknown key that
+ * way: most of the library has never been measured, and excluding the unknown collapses the
+ * pool to the handful of records that have, which is how the old picker kept returning the
+ * same two.
+ */
+function densityPenalty(c: Candidate): number {
+  if (c.density === undefined) return 1.2;
+  return Math.max(0, 3 - Math.min(3, c.density)) * 1.1;
+}
+
+/** The same pick, from the drumless shapes a pulse rack needs. */
+export function buildPulseSlots(
+  library: { id: string; title: string }[],
+  metas: CachedTrackMeta[],
+  viabilityMap: Map<string, boolean> = new Map(),
+): GenerateSlot[] | null {
+  return buildSlots(library, metas, viabilityMap, PULSE_SHAPES, true);
+}
+
+/**
+ * One picker, two sets of shapes.
+ *
+ * Generate and Pulse want different material and identical arithmetic: the same key/tempo
+ * cost, the same seeded search, the same "measurement breaks ties, it does not decide who
+ * plays" rule. Copying it for the second caller is how the two would end up scoring fit
+ * differently, which is exactly the class of bug this file's comments are mostly about.
+ */
+function buildSlots(
+  library: { id: string; title: string }[],
+  metas: CachedTrackMeta[],
+  viabilityMap: Map<string, boolean>,
+  shapes: StemName[][][],
+  preferDense = false,
+): GenerateSlot[] | null {
   if (library.length < 2) return null;
   const metaById = new Map(metas.map((m) => [m.id, m]));
   const inLibrary = new Set(library.map((e) => e.id));
 
   // One pool per role slot. A stem explicitly measured as silent is dropped; one that has
   // never been checked stays in, because absence of evidence is not evidence here.
-  const shape = ROLE_SHAPES[Math.floor(Math.random() * ROLE_SHAPES.length)];
+  const shape = shapes[Math.floor(Math.random() * shapes.length)];
   const pools: Candidate[][] = shape.map((roles) => {
     const out: Candidate[] = [];
     for (const id of inLibrary) {
@@ -105,7 +175,7 @@ export function buildConjureSlots(
         if (viabilityMap.get(`${id}:${stemName}`) === false) continue;
         if (meta?.stemViability?.[stemName] === false) continue;
         const { key, bpm } = meta ? analysisFor(meta, stemName) : { key: null, bpm: undefined };
-        out.push({ trackId: id, stemName, key, bpm });
+        out.push({ trackId: id, stemName, key, bpm, density: meta?.stemTransients?.[stemName] });
       }
     }
     return out;
@@ -116,7 +186,7 @@ export function buildConjureSlots(
    * Measurement breaks ties; it does not decide who gets to play.
    *
    * This used to drop every unmeasured stem from the pool. Most of the library has never
-   * been loaded, so the pool collapsed to the few tracks that had — and Conjure returned
+   * been loaded, so the pool collapsed to the few tracks that had — and Generate returned
    * the same two or three records on every press, which is worse than the shuffle it
    * replaced. A stem nobody has analysed is an unknown, not a reject.
    *
@@ -134,7 +204,18 @@ export function buildConjureSlots(
    * Seeding on a random drum stem and choosing the best partners for *it* keeps every result
    * defensible while leaving room for a different one next press.
    */
-  const seed = pools[0][Math.floor(Math.random() * pools[0].length)];
+  /**
+   * The seed is random within the best half, not random outright, when density matters.
+   *
+   * A pulse rack is built around its first pick, so seeding on a drone poisons the whole
+   * search — every partner is then chosen to fit something that cannot pulse. Random within
+   * the top half keeps two presses from giving the same rack while keeping the seed playable.
+   */
+  const seedPool = preferDense
+    ? [...pools[0]].sort((a, b) => densityPenalty(a) - densityPenalty(b))
+        .slice(0, Math.max(1, Math.ceil(pools[0].length / 2)))
+    : pools[0];
+  const seed = seedPool[Math.floor(Math.random() * seedPool.length)];
   const chosen: Candidate[] = [seed];
 
   for (const pool of pools.slice(1)) {
@@ -151,7 +232,8 @@ export function buildConjureSlots(
     for (const cand of shuffle(pool)) {
       // One record contributing two stems defeats the point of combining different records.
       if (chosen.some((c) => c.trackId === cand.trackId)) continue;
-      const cost = chosen.reduce((sum, c) => sum + pairCost(c, cand), 0);
+      const cost = chosen.reduce((sum, c) => sum + pairCost(c, cand), 0)
+        + (preferDense ? densityPenalty(cand) : 0);
       if (cost < bestCost) { bestCost = cost; best = cand; }
     }
     // A pool with nothing left is a library too small for three distinct records, not a

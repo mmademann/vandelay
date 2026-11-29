@@ -14,6 +14,15 @@ export interface CachedTrackMeta {
    * writing them per stem let drums overwrite vocals. Those two are kept for older records.
    */
   stemAnalysis?: Record<string, { key: string | null; bpm?: number }>;
+  /**
+   * Attacks per second per stem, keyed like the two above — see `transientDensity`.
+   *
+   * Separate from stemAnalysis because it comes from a different measurement (the onset
+   * envelope, not Essentia) and because a record written before this existed must read as
+   * "not measured" rather than as "zero": an unknown stem stays in Pulse's pool, a stem
+   * measured at zero is a drone and is ranked last.
+   */
+  stemTransients?: Record<string, number>;
 }
 
 export async function putTrackMeta(meta: CachedTrackMeta): Promise<void> {

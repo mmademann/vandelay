@@ -9,6 +9,16 @@ import {
   type MultiPreset,
 } from "../../lib/multiSettings";
 import { DRY_EFFECTS, type StemName } from "../../audio/dubEngine";
+import {
+  euclid,
+  makePulse,
+  rotatedSteps,
+  PULSE_RATES,
+  PULSE_RELEASE_MAX,
+  PULSE_RESOLUTIONS,
+  type PulseResolution,
+  type PulseSettings,
+} from "../../lib/pulse";
 import { EFFECTS_LIMITS } from "../../store";
 
 const STEM_LABELS: Record<StemName, string> = {
@@ -490,9 +500,16 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
       // slot's chosen relation on the next knob turn.
       tempoRelation,
       phase: merged.phase,
+      pulse: merged.pulse,
       // Stored as fractions so a later stretch does not invalidate them.
     });
   }
+
+  /** How many steps are on, so the Euclidean buttons can show which figure is loaded. */
+  const pulseHitCount = useMemo(
+    () => (slot.pulse?.steps ?? []).filter((s) => s.on).length,
+    [slot.pulse],
+  );
 
   function update(patch: Partial<MultiSlot>, opts?: { carryPlayhead?: boolean; fadeSec?: number }) {
     multiEngine.updateSlot(slot.id, patch, opts);
@@ -501,6 +518,34 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
     if (patch.speed !== undefined || patch.pitch !== undefined || patch.linkPitch !== undefined) {
       setActivePreset(null);
     }
+  }
+
+  /**
+   * Patch the pattern.
+   *
+   * Goes through update(), not onChange(), so the engine, the React state and localStorage
+   * all move together — the engine is what actually schedules the steps, and a pattern that
+   * only reached state would show in the lane and play nothing.
+   */
+  /**
+   * Re-spread the figure at a new hit count, keeping its grid.
+   *
+   * Euclidean rather than adding a step wherever there is room: the whole value of these
+   * figures is that the hits are as evenly spaced as the grid allows, and inserting one by
+   * hand breaks that for every count after it.
+   */
+  function setPulseHits(k: number) {
+    if (!slot.pulse) return;
+    const n = slot.pulse.steps.length;
+    const want = Math.max(0, Math.min(n, Math.round(k)));
+    setPulse({
+      steps: euclid(want, n).map((on) => ({ on, mode: "hit" as const, level: 1, lengthSteps: 1 })),
+    });
+  }
+
+  function setPulse(patch: Partial<PulseSettings>) {
+    if (!slot.pulse) return;
+    update({ pulse: { ...slot.pulse, ...patch } });
   }
 
   function updateEffect(patch: Partial<MultiSlot["effects"]>) {
@@ -999,6 +1044,24 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
               : "Chop needs a tempo — set a tempo anchor or wait for detection"}>
             ✂ Chop
           </button>
+          {/* Not momentary, unlike Throw and Chop beside it: a pattern is stored data, so it
+              latches, saves with the session and renders in an export. The two gestures next
+              to it cannot do any of that, which is the whole reason this exists. */}
+          <button type="button"
+            onClick={() => update({
+              pulse: slot.pulse?.on
+                ? undefined
+                : makePulse({ stepsPerBar: 16, k: 5, n: 16 }),
+            })}
+            disabled={!buffer}
+            className={cn("rounded px-2 py-1 text-xs font-bold uppercase tracking-wide transition",
+              slot.pulse?.on
+                ? "bg-sky-500/25 text-sky-300 ring-1 ring-sky-400/50"
+                : "bg-muted/80 text-foreground/70 hover:text-sky-300 hover:bg-muted",
+              !buffer && "opacity-30 cursor-not-allowed")}
+            title="Pulse — re-attacks this stem on the grid, so a sustained part becomes a rhythmic one. Runs by itself; no holding.">
+            ↯ Pulse
+          </button>
           <button type="button"
             onClick={() => update({
               // Linked pitch so the slowdown drags pitch with it — the screwed sound.
@@ -1367,6 +1430,126 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
       ) : (
         <div style={{ height: WAVEFORM_H }} className="w-full rounded bg-muted/30 flex items-center justify-center text-[10px] text-foreground/36">
           loading…
+        </div>
+      )}
+
+
+      {/* Pulse lane — only for slots that have a pattern, so a rack nobody pulses is
+          unchanged. Under the waveform because the steps are positions in the loop above. */}
+      {slot.pulse?.on && (
+        <div className="flex flex-col gap-1.5 rounded border border-sky-500/25 bg-sky-500/[0.04] p-2">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-sky-300/80">↯ Pulse</span>
+            {/* Euclidean, not a blank grid: k hits spread evenly over n steps are the
+                interlocking figures this music is made of, and a hand-drawn 16-step pattern
+                is almost always less even than it means to be.
+
+                The full range, not five fixed buttons: the top of it — a hit on every step
+                of a 64/bar grid — is a blur rather than a rhythm, which is a sound worth
+                being able to reach. */}
+            <span className="flex items-center overflow-hidden rounded border border-border/55">
+              <button type="button"
+                onClick={() => setPulseHits(pulseHitCount - 1)}
+                className="bg-muted/60 px-1.5 py-0.5 text-[10px] text-foreground/54 transition hover:text-foreground">−</button>
+              <span className="bg-muted/40 px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-foreground/70"
+                title="Hits per bar — the density of the figure">
+                {pulseHitCount}/{slot.pulse.steps.length}
+              </span>
+              <button type="button"
+                onClick={() => setPulseHits(pulseHitCount + 1)}
+                className="bg-muted/60 px-1.5 py-0.5 text-[10px] text-foreground/54 transition hover:text-foreground">+</button>
+              <button type="button"
+                onClick={() => setPulseHits(slot.pulse!.steps.length)}
+                title="Every step"
+                className="border-l border-border/55 bg-muted/60 px-1.5 py-0.5 text-[10px] text-foreground/54 transition hover:text-foreground">ALL</button>
+            </span>
+            {/* The real speed control. Changing the grid below re-spreads the same hits over
+                a finer division and sounds identical; this divides the step itself. */}
+            <span className="flex items-center overflow-hidden rounded border border-border/55">
+              {PULSE_RATES.map((r) => (
+                <button key={r} type="button"
+                  onClick={() => setPulse({ rateMul: r })}
+                  className={cn("px-1.5 py-0.5 text-[10px] font-mono tabular-nums transition",
+                    slot.pulse!.rateMul === r
+                      ? "bg-sky-500/25 text-sky-200"
+                      : "bg-muted/60 text-foreground/54 hover:text-foreground")}
+                  title={`Play the figure ${r}x as fast`}>
+                  {r < 1 ? `\u00f7${1 / r}` : `\u00d7${r}`}
+                </button>
+              ))}
+            </span>
+            <span className="flex items-center overflow-hidden rounded border border-border/55">
+              <button type="button" onClick={() => setPulse({ rotate: slot.pulse!.rotate - 1 })}
+                title="Rotate the figure back a step — how voices interlock instead of coinciding"
+                className="bg-muted/60 px-1.5 py-0.5 text-[10px] text-foreground/54 transition hover:text-foreground">◀</button>
+              <span className="bg-muted/40 px-1.5 py-0.5 text-[10px] font-mono tabular-nums text-foreground/54">
+                {((slot.pulse.rotate % slot.pulse.steps.length) + slot.pulse.steps.length) % slot.pulse.steps.length}
+              </span>
+              <button type="button" onClick={() => setPulse({ rotate: slot.pulse!.rotate + 1 })}
+                title="Rotate the figure on a step"
+                className="bg-muted/60 px-1.5 py-0.5 text-[10px] text-foreground/54 transition hover:text-foreground">▶</button>
+            </span>
+            {/* Steps per bar, per slot on purpose: different densities per voice is what
+                makes an ensemble, and one resolution everywhere gives every voice the same
+                rhythm.
+
+                It changes the GRID and nothing else. It used to regenerate the figure at the
+                new resolution, which kept the hit count identical — so switching 16 to 24
+                moved every hit onto a finer division and sounded exactly the same, and read
+                as a dead control. */}
+            <select value={slot.pulse.stepsPerBar}
+              onChange={(e) => {
+                const res = Number(e.target.value) as PulseResolution;
+                const hits = pulseHitCount;
+                setPulse({
+                  stepsPerBar: res,
+                  steps: euclid(Math.min(hits, res), res).map((on) => ({
+                    on, mode: "hit" as const, level: 1, lengthSteps: 1,
+                  })),
+                });
+              }}
+              title="The grid the figure sits on. Finer grids place hits more precisely; they do not make it faster — the x buttons do that."
+              className="rounded border border-border/55 bg-muted/60 px-1 py-0.5 text-[10px] text-foreground/70">
+              {PULSE_RESOLUTIONS.map((r) => <option key={r} value={r}>{r}/bar</option>)}
+            </select>
+            <span className="ml-auto text-[9px] text-foreground/36">click a step · alt-click for gate</span>
+          </div>
+
+          <div className="flex items-start gap-2">
+            {/* The steps as they SOUND, rotation folded in — the lane has to agree with what
+                the scheduler plays or the rotate buttons read as doing nothing. */}
+            <div className="flex min-w-0 flex-1 flex-wrap gap-0.5">
+              {rotatedSteps(slot.pulse.steps, slot.pulse.rotate).map((step, i) => (
+                <button key={i} type="button"
+                  onClick={(e) => {
+                    const len = slot.pulse!.steps.length;
+                    const src = ((i - slot.pulse!.rotate) % len + len) % len;
+                    const steps = slot.pulse!.steps.map((st, j) => j !== src ? st : (
+                      e.altKey
+                        ? { ...st, on: true, mode: st.mode === "hit" ? "gate" as const : "hit" as const }
+                        : { ...st, on: !st.on }
+                    ));
+                    setPulse({ steps });
+                  }}
+                  className={cn("h-7 w-[18px] shrink-0 rounded-sm border transition",
+                    !step.on
+                      ? "border-border/45 bg-muted/30 hover:border-sky-400/40"
+                      : step.mode === "gate"
+                        ? "border-amber-400/50 bg-amber-500/30"
+                        : "border-sky-400/60 bg-sky-500/45",
+                    i % (slot.pulse!.stepsPerBar / 4) === 0 && "ml-1 first:ml-0")}
+                  title={step.on
+                    ? `Step ${i + 1} — ${step.mode === "hit" ? "hit: replays a slice, so it has an attack" : "gate: opens the running playhead, a tremolo"}`
+                    : `Step ${i + 1} — silent`} />
+              ))}
+            </div>
+            <Knob label="Bed" value={slot.pulse.bedLevel} min={0} max={1} step={0.01} defaultValue={0.25} size={36}
+              displayValue={`${Math.round(slot.pulse.bedLevel * 100)}%`}
+              onChange={(v) => setPulse({ bedLevel: v })} />
+            <Knob label="Tail" value={slot.pulse.release} min={0.01} max={PULSE_RELEASE_MAX} step={0.01} defaultValue={0.25} size={36}
+              displayValue={`${Math.round(slot.pulse.release * 1000)}ms`}
+              onChange={(v) => setPulse({ release: v })} />
+          </div>
         </div>
       )}
 

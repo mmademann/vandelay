@@ -1,3 +1,4 @@
+import type { PulseDefaults, PulseSettings } from "./pulse";
 import type { StemName } from "../audio/dubEngine";
 import type { PanelState as MidiPanelState } from "./midiDevices";
 import type { Pattern as MidiPattern } from "./midiSequencer";
@@ -41,6 +42,14 @@ export interface MultiSlot {
   /** Loop-start rotation as a fraction of the anchor's bar — lands the slot on the offbeat
    *  or a triplet position against the anchor. 0 = on the downbeat. */
   phase?: number;
+  /**
+   * Pulse pattern — the step sequence that re-attacks this slot on the anchor's grid.
+   *
+   * Absent on a slot with no pattern, which is most of them. Unlike Chop and Throw this is
+   * stored data rather than a gesture, so it persists, restores and renders in an export.
+   * See docs/pulse-mode.md.
+   */
+  pulse?: PulseSettings;
 }
 
 // Per-slot saved settings (keyed by slot UUID)
@@ -62,6 +71,8 @@ export interface MultiSlotSavedSettings {
   bypassMasterSpeed?: boolean;
   /** Loop-start rotation as a fraction of a bar; see MultiSlot.phase. */
   phase?: number;
+  /** Pulse pattern; see MultiSlot.pulse. Every saveSlotSettings call site must pass it. */
+  pulse?: PulseSettings;
   /**
    * Time-stretch ratio applied to reach the tempo anchor. Stretched buffers are memory-only,
    * so this is what lets the stretch be re-applied on reload instead of silently reverting.
@@ -387,6 +398,14 @@ export interface MultiMasterSettings {
    * together and stays in key sync. Slots with bypassMasterSpeed opt out.
    */
   masterSpeed: number;
+  /**
+   * Rack-level defaults a newly pulsified slot starts from.
+   *
+   * The patterns themselves live per slot and are COPIES, not references to anything here:
+   * "one master figure rotated per voice" is what the generator does, not a structure to
+   * keep in sync. Optional so a session saved before Pulse existed still loads.
+   */
+  pulseDefaults?: PulseDefaults;
 }
 
 export interface MultiSession {

@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import {
+  bandTiltFor,
+  makePulse,
+  sanitizePulse,
+  DEFAULT_PULSE_DEFAULTS,
+} from "../lib/pulse";
 import { multiEngine } from "../audio/multiEngine";
 import { midiOut } from "../lib/midiOut";
 import { MidiSynthPanel } from "../components/multi/MidiSynthPanel";
@@ -52,10 +58,10 @@ import {
 import { getAllTrackMeta, getTrackMeta, putTrackMeta } from "../lib/trackMetaCache";
 import { analyzeAudio, analyzeRegion, rootSemitone, preloadEssentia } from "../lib/audioAnalysis";
 import { stretchBuffer } from "../audio/stretchBuffer";
-import { estimateBpm, quantizeToGrid, autoTempoRelation, stretchForRelation, isGridSafeRelation, lockingDelays, snapDelayToTempo } from "../lib/loopSnap";
+import { estimateBpm, quantizeToGrid, autoTempoRelation, stretchForRelation, isGridSafeRelation, lockingDelays, snapDelayToTempo, transientDensity } from "../lib/loopSnap";
 import { computeAutoGain, computeStemViability } from "../lib/autoGain";
 import { backfillLibraryAnalysis } from "../lib/analyzeLibrary";
-import { buildConjureSlots } from "../lib/conjureSlots";
+import { buildGenerateSlots, buildPulseSlots } from "../lib/generateSlots";
 import { SlotStrip } from "../components/multi/SlotStrip";
 import { SlotPicker } from "../components/multi/SlotPicker";
 import { MultiTransport } from "../components/multi/MultiTransport";
@@ -371,14 +377,20 @@ export function MultiPage() {
   /** Track ids already retried for a title, so an unnameable track is not chased forever. */
   const titleRetriedRef = useRef<Set<string>>(new Set());
   /**
-   * The slot ids Conjure is waiting on, between navigating and their decode finishing.
+   * The slot ids Generate is waiting on, between navigating and their decode finishing.
    *
    * Ids, not a boolean. A boolean fires the setup effect against whatever rack happens to
-   * be loaded and not loading — which, on a second Conjure pressed over a finished first
+   * be loaded and not loading — which, on a second Generate pressed over a finished first
    * one, is the OLD rack: it screws that, clears the flag, and the incoming rack arrives to
-   * find nothing waiting for it. That is the whole of "conjure only periodically works".
+   * find nothing waiting for it. That is the whole of "generate only periodically works".
    */
-  const pendingConjureRef = useRef<string[] | null>(null);
+  const pendingGenerateRef = useRef<string[] | null>(null);
+  /**
+   * The slot ids Pulse Rack is waiting on. Ids, not a boolean, for the reason above: a
+   * boolean fires against whatever rack happens to be loaded, which on a second press is
+   * the old one.
+   */
+  const pendingPulseRef = useRef<string[] | null>(null);
   const [stemsLibrary, setStemsLibrary] = useState<{ id: string; title: string }[]>([]);
 
   const entriesRef = useRef(entries);
@@ -904,8 +916,13 @@ export function MultiPage() {
         const stemRole = slot.stemName ?? "full";
         const viabilityKey = `${slot.trackId}:${stemRole}`;
         const cachedViability = cachedMeta?.stemViability?.[stemRole];
-        if (cachedViability === undefined) {
-          const viable = computeStemViability(buffer);
+        // Transient density rides along with the viability check: both are a cheap pass over
+        // a buffer that is already decoded, and a stem loaded by hand should heal its own
+        // record rather than waiting for the next library sweep. Measured when EITHER is
+        // missing, since the whole library was swept before density existed.
+        const needsDensity = cachedMeta?.stemTransients?.[stemRole] === undefined;
+        if (cachedViability === undefined || needsDensity) {
+          const viable = cachedViability ?? computeStemViability(buffer);
           viabilityMapRef.current.set(viabilityKey, viable);
           // Await the in-flight fetch rather than reading the ref opportunistically — the
           // same rule as the display title. Reading it bare wrote `title: <rawId>` into the
@@ -915,6 +932,10 @@ export function MultiPage() {
           putTrackMeta({
             ...(cachedMeta ?? { id: slot.trackId, title: metaTitle, duration: buffer.duration, addedAt: Date.now() }),
             stemViability: { ...(cachedMeta?.stemViability ?? {}), [stemRole]: viable },
+            stemTransients: {
+              ...(cachedMeta?.stemTransients ?? {}),
+              [stemRole]: cachedMeta?.stemTransients?.[stemRole] ?? transientDensity(buffer),
+            },
           });
         } else {
           viabilityMapRef.current.set(viabilityKey, cachedViability);
@@ -990,6 +1011,10 @@ export function MultiPage() {
             // Phase is a playhead offset re-applied after decode; this only restores
             // which button reads as active.
             phase: saved?.phase ?? slot.phase,
+            // sanitizePulse, not the raw record: a pattern saved before a field existed
+            // merges with the defaults rather than reaching the engine half-formed
+            // (invariant 3).
+            pulse: sanitizePulse(saved?.pulse) ?? slot.pulse,
           };
         }
 
@@ -1102,6 +1127,7 @@ export function MultiPage() {
           stretch: restoreStretch ?? undefined,
           tempoRelation: restoreRelation,
           phase: finalSlot.phase,
+          pulse: finalSlot.pulse,
         });
 
         // Background analysis — only if this stem has no cached result at all. Keyed on the
@@ -1205,6 +1231,7 @@ export function MultiPage() {
             stretch: e.stretch,
             tempoRelation: e.tempoRelation,
             phase: s.phase,
+            pulse: s.pulse,
           });
         }
         return updated;
@@ -1295,6 +1322,7 @@ export function MultiPage() {
       stretch: entry.stretch,
       tempoRelation: entry.tempoRelation,
       phase: s.phase,
+      pulse: s.pulse,
     });
   }
 
@@ -2051,7 +2079,7 @@ export function MultiPage() {
   }
 
   /**
-   * Conjure: three stems that fit, loaded and then set up by Suggest.
+   * Generate: three stems that fit, loaded and then set up by Suggest.
    *
    * This was "Random", which shuffled the library — so the rack it produced was a coin flip
    * and nothing about it was matched. The two halves are deliberately separate: picking is
@@ -2062,29 +2090,29 @@ export function MultiPage() {
    * No key anchor is pre-pinned here, unlike Random. Suggest decides both anchors, and
    * seeding one beforehand only constrained the ranking it was about to produce.
    */
-  async function handleConjure() {
+  async function handleGenerate() {
     const metas = await getAllTrackMeta();
-    const slots = buildConjureSlots(stemsLibrary, metas, viabilityMapRef.current);
-    if (!slots) { setSuggestNote("need more separated tracks"); setConjureStage(null); return; }
-    // A conjured rack is not the previously loaded session, so drop the label.
+    const slots = buildGenerateSlots(stemsLibrary, metas, viabilityMapRef.current);
+    if (!slots) { setSuggestNote("need more separated tracks"); setGenerateStage(null); return; }
+    // A generated rack is not the previously loaded session, so drop the label.
     setActiveSessionName(null);
     /**
      * Hand back a stopped rack, always.
      *
-     * Nothing in Conjure calls play — but `addSlot` auto-joins a slot to a session that is
+     * Nothing in Generate calls play — but `addSlot` auto-joins a slot to a session that is
      * already running, which is right when you add one by hand and wrong here, because
-     * Conjure replaces the whole rack. Press it over a playing rack (a second Conjure, say)
+     * Generate replaces the whole rack. Press it over a playing rack (a second Generate, say)
      * and the incoming stems started themselves one by one, mid-setup, while the match and
-     * the effects were still being written. It reads as Conjure starting playback on its
+     * the effects were still being written. It reads as Generate starting playback on its
      * own; it is really the old session never having ended.
      */
     handleStopAll(false);
-    setConjureStage("finding three stems that fit\u2026");
+    setGenerateStage("finding three stems that fit\u2026");
     /**
      * The previous rack's undo snapshot does not describe this one.
      *
      * `handlePickSuggestion` only snapshots when the slot is empty, so a leftover snapshot
-     * from the last Conjure meant the new rack was never captured — and pressing Undo then
+     * from the last Generate meant the new rack was never captured — and pressing Undo then
      * wrote slots by ids that no longer exist (restoring nothing) while still clearing both
      * anchors of the rack actually on screen.
      */
@@ -2094,7 +2122,7 @@ export function MultiPage() {
     setSuggestIndex(null);
     const ids = slots.map(() => crypto.randomUUID());
     const param = slots.map((s, i) => `${ids[i]}:${s.trackId}:${s.stemName}`).join(",");
-    pendingConjureRef.current = ids;
+    pendingGenerateRef.current = ids;
     navigate(`/?slots=${param}`);
   }
 
@@ -2253,6 +2281,7 @@ export function MultiPage() {
           stretch: e.stretch,
           tempoRelation: e.tempoRelation,
           phase: s.phase,
+          pulse: s.pulse,
         });
         return { ...e, slot: s, isMatched: false, matchedBasePitch: 0 };
       }),
@@ -2457,7 +2486,7 @@ export function MultiPage() {
      * (invariant 17). Reading the ref straight afterwards — even behind a `setTimeout(0)` —
      * gave back the same undefined BPMs that had just been measured, so `suggestSetups`
      * discarded every slot as unusable and returned nothing. Suggest silently did nothing,
-     * and so did Conjure, which ends by asking Suggest for a ranking.
+     * and so did Generate, which ends by asking Suggest for a ranking.
      */
     const detected = new Map<string, { key: string | null; bpm: number | undefined }>();
     const missing = loaded.filter((e) => !e.detectedBpm);
@@ -2478,7 +2507,7 @@ export function MultiPage() {
         // Onset autocorrelation as the last resort, the same fallback stale detection and
         // the no-ranking path already use. Without it a stem Essentia cannot read has no
         // tempo at all, and `bestLoop` answers "no tempo" by handing back the WHOLE TRACK —
-        // which is how a conjured rack ended up with a 25-minute "loop" on one slot and
+        // which is how a generated rack ended up with a 25-minute "loop" on one slot and
         // nothing selected in its waveform. A rough tempo picks a real region; none picks
         // the whole file.
         detectedBpm: e.detectedBpm ?? detected.get(e.slot.id)?.bpm ?? sourceBpm(e.sourceBuffer!),
@@ -2494,21 +2523,21 @@ export function MultiPage() {
   }
 
   /**
-   * The second half of Conjure, once the slots it navigated to have decoded.
+   * The second half of Generate, once the slots it navigated to have decoded.
    *
-   * It has to be an effect rather than an await inside `handleConjure`: the slots load in
+   * It has to be an effect rather than an await inside `handleGenerate`: the slots load in
    * the URL reconciler, which runs on the navigation, so there is nothing to await from the
    * handler. Waiting on `entries` is also what makes this work for a three-slot rack where
    * one stem decodes seconds after the others.
    *
-   * `handlePickSuggestion(0)` rather than applying the candidate directly, so a conjured
+   * `handlePickSuggestion(0)` rather than applying the candidate directly, so a generated
    * rack lands in exactly the state a hand-picked suggestion does — same undo snapshot, same
    * note, same index — and the panel beside it can step through the rest of the ranking.
    */
   useEffect(() => {
-    const want = pendingConjureRef.current;
+    const want = pendingGenerateRef.current;
     if (!want) return;
-    // Exactly the rack Conjure asked for, fully decoded. Anything else is the rack that was
+    // Exactly the rack Generate asked for, fully decoded. Anything else is the rack that was
     // already on screen, or this one half-loaded.
     if (entries.length !== want.length) return;
     if (!want.every((id) => entries.some((e) => e.slot.id === id))) return;
@@ -2518,15 +2547,15 @@ export function MultiPage() {
      *
      * The guard used to be `loading || !sourceBuffer`, and a failed decode leaves an entry
      * with `loading: false` and no buffer — so the condition stayed true forever, the setup
-     * never ran, the flag was never cleared, and Conjure appeared to do nothing at all with
+     * never ran, the flag was never cleared, and Generate appeared to do nothing at all with
      * nothing on screen to say why. One dead stem out of three was enough.
      */
     if (entries.some((e) => !e.sourceBuffer)) {
-      pendingConjureRef.current = null;
-      setSuggestNote("a stem failed to load — press Conjure again");
+      pendingGenerateRef.current = null;
+      setSuggestNote("a stem failed to load — press Generate again");
       return;
     }
-    pendingConjureRef.current = null;
+    pendingGenerateRef.current = null;
 
     /**
      * Still the rack we started on?
@@ -2558,14 +2587,14 @@ export function MultiPage() {
        * Master speed cannot break a match — it scales every slot by the same ratio — and
        * the effects are rewritten after matching below, so neither ordering is lost.
        */
-      setConjureStage("slowing it down\u2026");
+      setGenerateStage("slowing it down\u2026");
       const SLOWED = [0.58, 0.62, 0.68, 0.72];
       handleMasterSpeedChange(SLOWED[Math.floor(Math.random() * SLOWED.length)]);
       await new Promise((r) => setTimeout(r, 0));
-      if (!stillOurs()) { setConjureStage(null); return; }
+      if (!stillOurs()) { setGenerateStage(null); return; }
       screwTheRack();
       await new Promise((r) => setTimeout(r, 0));
-      if (!stillOurs()) { setConjureStage(null); return; }
+      if (!stillOurs()) { setGenerateStage(null); return; }
 
       /**
        * Now arrange it: regions, anchors, and the match itself.
@@ -2575,14 +2604,14 @@ export function MultiPage() {
        * waiting with nothing to report. A rack that is slowed and screwed but unmatched is a
        * usable rack; one that never returns is not.
        */
-      setConjureStage("choosing loops and matching the rack\u2026");
+      setGenerateStage("choosing loops and matching the rack\u2026");
       let arrangeDone = false;
       const settle = () => { arrangeDone = true; };
       const arrange = (async () => {
         await handleComputeSuggestions();
         if (!stillOurs()) return;
         if (suggestionsRef.current.length > 0) await handlePickSuggestion(0);
-        else await conjureWithoutRanking();
+        else await generateWithoutRanking();
       })().then(settle, settle);
       await Promise.race([
         arrange,
@@ -2594,7 +2623,7 @@ export function MultiPage() {
        * Drop the whole rack into a new key — including the anchor.
        *
        * Everything above leaves the key anchor at Pitch 0 and Speed 1.00, because it is the
-       * thing the others are measured against, so a conjured rack came out with its loudest
+       * thing the others are measured against, so a generated rack came out with its loudest
        * stem playing exactly as it does on the record. Transposing the anchor and matching
        * again moves every slot by the same interval, so the rack stays in tune with itself
        * and none of it is the original any more.
@@ -2610,29 +2639,29 @@ export function MultiPage() {
        * its tone as its LAST step, so a transpose running next to an overrunning arrange
        * had its effects overwritten by a pass that was supposed to be done. The rack came
        * out at Suggest's conservative 28% reverb and 32% delay — the exact symptom of
-       * "conjure didn't screw anything" — while every individual piece had run correctly.
+       * "generate didn't screw anything" — while every individual piece had run correctly.
        * A rack that is slowed and screwed but untransposed beats two writers on one rack.
        */
-      if (!arrangeDone) { setConjureStage(null); return; }
-      setConjureStage("pitching it down\u2026");
+      if (!arrangeDone) { setGenerateStage(null); return; }
+      setGenerateStage("pitching it down\u2026");
       /**
        * The transpose must not be able to cost you the tone.
        *
        * It ends in a full re-match — tempo detection and a SoundTouch stretch per slot —
        * and any of that can throw on an awkward ratio. Unguarded, the throw took the rest
        * of this function with it, so the rack kept Suggest's conservative tone and looked
-       * exactly like "Conjure didn't screw anything": every slot identical, which is a
+       * exactly like "Generate didn't screw anything": every slot identical, which is a
        * ranking's signature and never a per-slot roll's. Silent, too, because an async IIFE
        * swallows its own rejection.
        */
       try {
         await transposeRack();
       } catch (err) {
-        console.error("[conjure] transpose/re-match failed:", err);
+        console.error("[generate] transpose/re-match failed:", err);
       }
 
       // Matching rewrites effects on the slots it touches, so the tone goes on again after.
-      setConjureStage("screwing it\u2026");
+      setGenerateStage("screwing it\u2026");
       await new Promise((r) => setTimeout(r, 0));
       if (stillOurs()) screwTheRack();
 
@@ -2640,7 +2669,7 @@ export function MultiPage() {
        * Finish the tempo match rather than leaving it on the user.
        *
        * Transposing moves every slot's playback rate, so the pass that follows it can still
-       * settle a slot or two short and flag them stale — Conjure handing back a rack with
+       * settle a slot or two short and flag them stale — Generate handing back a rack with
        * an amber `↻ Re-match 2` in the transport is a rack it did not finish. `staleTempoIds`
        * is a memo recomputed on render, so each pass needs a real frame to see the result of
        * the last one; three is enough to converge and bounded if it cannot.
@@ -2650,12 +2679,12 @@ export function MultiPage() {
         if (!stillOurs() || staleTempoIdsRef.current.size === 0) break;
         await handleRelockStale();
       }
-      setConjureStage(null);
+      setGenerateStage(null);
     })().catch((err) => {
-      // An async IIFE drops its own rejection on the floor. Every "Conjure just didn't do
+      // An async IIFE drops its own rejection on the floor. Every "Generate just didn't do
       // anything" report so far has been something in here throwing unseen.
-      console.error("[conjure] setup failed:", err);
-      setSuggestNote("conjure stopped early — see the console");
+      console.error("[generate] setup failed:", err);
+      setSuggestNote("generate stopped early — see the console");
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entries]);
@@ -2671,7 +2700,7 @@ export function MultiPage() {
    * With no detected keys it copies Speed and leaves pitch alone, which is the honest
    * outcome: there is nothing to transpose to.
    */
-  async function conjureWithoutRanking() {
+  async function generateWithoutRanking() {
     const loaded = entriesRef.current.filter((e) => !e.loading && e.sourceBuffer);
     if (loaded.length < 2) return;
 
@@ -2711,10 +2740,10 @@ export function MultiPage() {
   }
 
   /**
-   * The last thing Conjure does: push the rack somewhere it would not get to on its own.
+   * The last thing Generate does: push the rack somewhere it would not get to on its own.
    *
    * Suggest's flavours are deliberately conservative — it is ranking fit, and a ranking that
-   * mangles the audio is not ranking fit any more. Conjure is not ranking anything by this
+   * mangles the audio is not ranking fit any more. Generate is not ranking anything by this
    * point, so it is free to go further, and "matched and slowed" on its own still sounds
    * like the records with the tape dragging. This is the part that makes it sound handled.
    *
@@ -2730,7 +2759,7 @@ export function MultiPage() {
   /**
    * Move the key anchor off its own key, then drag the rack after it.
    *
-   * The complaint this answers: a conjured rack left its key anchor at Pitch 0 and Speed
+   * The complaint this answers: a generated rack left its key anchor at Pitch 0 and Speed
    * 1.00, so the stem you hear most is the record, untouched. Matching cannot fix that on
    * its own — it exists to make the others agree with the anchor, and the anchor agrees
    * with itself for free.
@@ -2756,7 +2785,7 @@ export function MultiPage() {
      * Both reach the same rack, but this one does a fraction of the work. Moving only the
      * anchor forces a second full key match — Essentia on every slot, then a stretch on
      * every slot — to rediscover intervals that `applySuggestion` had already worked out
-     * and that this does not change. Conjure took minutes to settle almost entirely because
+     * and that this does not change. Generate took minutes to settle almost entirely because
      * of that, and the long shuffle is what made it look broken while it was working.
      *
      * Adding one constant to every pitch is exactly what preserves those intervals: the
@@ -2790,6 +2819,7 @@ export function MultiPage() {
             stretch: x.stretch,
             tempoRelation: x.tempoRelation,
             phase: slot.phase,
+            pulse: slot.pulse,
           });
           return { ...x, slot, matchedBasePitch: base };
         }),
@@ -2811,12 +2841,12 @@ export function MultiPage() {
       const heavy = !isAnchor && Math.random() < 0.6;
       const effects = {
         ...e.slot.effects,
-        // Space, always. A dry conjured rack is the one outcome nobody asked for.
+        // Space, always. A dry generated rack is the one outcome nobody asked for.
         reverbWet: isAnchor ? between(0.4, 0.6) : between(0.55, 0.9),
         reverbDecay: isAnchor ? between(4, 7) : between(5.5, 10),
         // Echo on every slot, deeper on the ones that are not holding the grid. This used
         // to be a 60% roll per slot, so a three-slot rack could land on no echo at all —
-        // and "conjured" with a dry delay knob reads as the feature not having run.
+        // and "generated" with a dry delay knob reads as the feature not having run.
         delayWet: heavy ? between(0.5, 0.75) : between(0.28, 0.45),
         delayFeedback: heavy ? between(0.4, 0.62) : between(0.25, 0.4),
         // A delay with no time set is inaudible however wet it is. An eighth of the slot's
@@ -2829,9 +2859,9 @@ export function MultiPage() {
         // coming out sounding like the record is the thing that reads as "it did nothing".
         grit: isAnchor ? between(0.2, 0.38) : between(0.3, 0.6),
         // SET, not add. Every other knob here is written outright and this one alone read
-        // its own current value and piled onto it — and the screw runs twice per conjure,
+        // its own current value and piled onto it — and the screw runs twice per press,
         // once before the arrange and once after, so a single press stacked two helpings and
-        // a rack that had been conjured before started from whatever the last press left.
+        // a rack that had been generated before started from whatever the last press left.
         // The limit is ±20dB, so nothing clamped it; it just grew.
         bassBoost: pick(isAnchor ? [0, 2] : [0, 2, 3, 4]),
         // A closed-down sweep is the single move that most makes a stem unrecognisable, so
@@ -2852,7 +2882,7 @@ export function MultiPage() {
           if (x.slot.id !== e.slot.id) return x;
           const s = { ...x.slot, effects };
           // Write it down. This was live-only, so a refresh before touching anything threw
-          // the conjured tone away and brought back whatever Suggest had persisted — the
+          // the generated tone away and brought back whatever Suggest had persisted — the
           // same uniform flavour on every slot that a lost screw produces, from a second
           // cause. Everything else on this path persists; this was the one gap.
           const dur = x.buffer?.duration ?? 1;
@@ -2867,12 +2897,188 @@ export function MultiPage() {
             stretch: x.stretch,
             tempoRelation: x.tempoRelation,
             phase: s.phase,
+            pulse: s.pulse,
           });
           return { ...x, slot: s };
         }),
       );
     }
   }
+
+
+  /**
+   * Pulsify the rack: one Euclidean figure, rotated per voice, each voice in its own band.
+   *
+   * The rotation is the point. Every slot gets the SAME figure at a different offset, which
+   * is the Reich interlock — independent patterns per slot collide and sound arbitrary,
+   * while one figure displaced sounds composed. The rotation is spread evenly across the
+   * pattern rather than stepped by one, so three voices land a third of a bar apart instead
+   * of a sixteenth apart, which is audible as three parts rather than a flam.
+   *
+   * It is a COPY per slot, not a reference to a shared pattern: nothing to keep in sync,
+   * nothing orphaned when a slot is removed, and every slot's figure stays editable on its
+   * own afterwards.
+   *
+   * The band tilts go onto the slot's visible EQ dials. Three voices of similar material in
+   * one band is the mud, and mud is what stops this kind of rack sounding propulsive.
+   */
+  function applyPulseToRack() {
+    const list = entriesRef.current;
+    if (list.length === 0) return;
+    const d = masterSettings.pulseDefaults ?? DEFAULT_PULSE_DEFAULTS;
+    const spread = Math.max(1, Math.floor(d.n / Math.max(1, list.length)));
+    list.forEach((e, i) => {
+      const pulse = makePulse({ ...d, rotate: i * spread });
+      const tilt = bandTiltFor(i);
+      /**
+       * Pulse Rack writes the tone it needs, not just the pattern.
+       *
+       * Generate's screw pass deliberately puts a long reverb, grit and a bass boost on
+       * every slot, which is the right sound for a slowed rack and the wrong one here: the
+       * attacks are the whole point of a pulse and that wash buries them. Rather than
+       * teaching Generate about Pulse — two features quietly negotiating over the same
+       * knobs — this button owns one coherent voicing and says so in its tooltip.
+       *
+       * Not dry, though. A short tail is what Yoshimura and Isham are made of, and the
+       * reverb sits after the pulse so every hit rings a little past its step. Delay is
+       * left exactly as it was: it is tempo-synced, so it is already part of the grid
+       * rather than part of the mud.
+       */
+      const effects = {
+        ...e.slot.effects,
+        ...tilt,
+        grit: 0,
+        bassBoost: 0,
+        // The chain's own output gain too. Grit is +9dB net at full and the screw pass rides
+        // this to compensate, so clearing the drive while leaving the makeup up just hands
+        // you the same loudness with none of the character it was paying for.
+        gain: 1,
+        // A pattern drives the reverb far harder than straight playback does — every hit is
+        // a fresh impulse into the same tail. Generate's 4s/40% is a wash on one sustained
+        // stem and a pile-up under a pulse, so both come down hard. You can always turn
+        // them back up; what you cannot do is hear the attacks through an overdriven tail.
+        reverbDecay: Math.min(e.slot.effects.reverbDecay, 1.6),
+        reverbWet: Math.min(e.slot.effects.reverbWet, 0.18),
+        // The delay is the one that actually runs away. A normal stem feeds it a handful of
+        // transients a second; a pattern at x4 feeds it fifteen, so the line takes in far
+        // more than it sheds and the slot gets progressively louder and dirtier until it is
+        // just feedback. Capped here rather than left alone, which is what the first version
+        // did on the theory that a tempo-synced delay is part of the grid rather than part
+        // of the mud — true of its timing, not of its gain.
+        delayFeedback: Math.min(e.slot.effects.delayFeedback, 0.18),
+        delayWet: Math.min(e.slot.effects.delayWet, 0.2),
+      };
+      // Never boosted. computeAutoGain and the screw pass both push this up, and a boosted
+      // slot under a pattern that is already adding hits on top of a bed is what distorted.
+      // Capped rather than reset, so a genuinely quiet stem keeps its cut.
+      const gain = Math.min(e.slot.gain, 0);
+      multiEngine.updateSlot(e.slot.id, { pulse, effects, gain });
+      setEntries((prev) =>
+        prev.map((x) => {
+          if (x.slot.id !== e.slot.id) return x;
+          const s = { ...x.slot, pulse, effects, gain };
+          const dur = x.buffer?.duration ?? 1;
+          saveSlotSettings(s.id, {
+            speed: s.speed, pitch: s.pitch, linkPitch: s.linkPitch,
+            gain: s.gain, muted: s.muted, soloed: s.soloed, effects: s.effects,
+            loopStartFrac: s.loopStart / dur, loopEndFrac: s.loopEnd / dur,
+            isMatched: x.isMatched ?? false, matchedBasePitch: x.matchedBasePitch ?? 0,
+            bypassMasterSpeed: s.bypassMasterSpeed,
+            pitchInterval: x.pitchInterval,
+            stretch: x.stretch,
+            tempoRelation: x.tempoRelation,
+            phase: s.phase,
+            pulse: s.pulse,
+          });
+          return { ...x, slot: s };
+        }),
+      );
+    });
+  }
+
+
+  /**
+   * Pulse Rack — its own lane, end to end.
+   *
+   * On an empty rack it picks its own material and sets the whole thing up: three drumless
+   * stems that fit, keys and tempos locked, then the pulse voicing and the patterns. It does
+   * NOT go through Generate first. That was the obvious shortcut and it is the wrong shape —
+   * Generate's screw pass exists to make a slowed rack sound huge, which means a long
+   * reverb, grit and a bass boost on every slot, and all three bury the attacks a pulse is
+   * made of. Chaining them meant pressing one button, waiting, then undoing most of what it
+   * did.
+   *
+   * On a rack that already has slots it only writes the voicing and the patterns, so a rack
+   * you picked by hand can be pulsed without being replaced.
+   */
+  async function handlePulseRack() {
+    if (entriesRef.current.length > 0) { applyPulseToRack(); return; }
+    const metas = await getAllTrackMeta();
+    const slots = buildPulseSlots(stemsLibrary, metas, viabilityMapRef.current);
+    if (!slots) { setSuggestNote("need more separated tracks"); return; }
+    setActiveSessionName(null);
+    // addSlot auto-joins a running session, and this replaces the rack — see handleGenerate.
+    handleStopAll(false);
+    setGenerateStage("finding stems that pulse\u2026");
+    const ids = slots.map(() => crypto.randomUUID());
+    const param = slots.map((s, i) => `${ids[i]}:${s.trackId}:${s.stemName}`).join(",");
+    pendingPulseRef.current = ids;
+    navigate(`/?slots=${param}`);
+  }
+
+  /**
+   * The second half of Pulse Rack, once its slots have decoded.
+   *
+   * An effect rather than an await, for the same reason Generate's setup is one: the slots
+   * load in the URL reconciler, so there is nothing to await here. Guarded on the exact ids
+   * it asked for, so a press over a finished rack cannot pulse the previous one.
+   */
+  useEffect(() => {
+    const want = pendingPulseRef.current;
+    if (!want) return;
+    if (entries.length !== want.length) return;
+    if (!want.every((id) => entries.some((e) => e.slot.id === id))) return;
+    if (entries.some((e) => e.loading)) return;
+    if (entries.some((e) => !e.sourceBuffer)) {
+      pendingPulseRef.current = null;
+      setGenerateStage(null);
+      setSuggestNote("a stem failed to load \u2014 press Pulse Rack again");
+      return;
+    }
+    pendingPulseRef.current = null;
+    void (async () => {
+      /**
+       * Loops and anchors come from Suggest, the tone does not.
+       *
+       * Locking keys and tempos was not enough: nothing had chosen a LOOP, so every slot
+       * played its whole file and a pattern over a four-minute region is not a figure, it is
+       * a slow wash with holes in it. Suggest already picks loops, tempo relations and both
+       * anchors, and locks keys then tempos in the order that holds — so this runs it and
+       * then overwrites the one thing it decides that a pulse rack must decide for itself,
+       * the tone. Running it in this order is deliberate: `applyPulseToRack` below is the
+       * last writer, so there is nothing to undo.
+       *
+       * handleLockAll is the fallback for a rack Suggest could not rank (a stem with no
+       * detected tempo, usually) — worse loops, but still matched and still in time.
+       */
+      setGenerateStage("choosing loops and matching\u2026");
+      try {
+        await handleComputeSuggestions();
+        if (suggestionsRef.current.length > 0) await handlePickSuggestion(0);
+        else await handleLockAll();
+      } catch (err) {
+        console.error("[pulse] loop/match failed:", err);
+      }
+      setGenerateStage("writing the patterns\u2026");
+      await new Promise((r) => setTimeout(r, 0));
+      applyPulseToRack();
+      setGenerateStage(null);
+    })().catch((err) => {
+      console.error("[pulse] setup failed:", err);
+      setGenerateStage(null);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entries]);
 
   /** Apply one proposal by index, snapshotting the user's own rack the first time. */
   async function handlePickSuggestion(i: number) {
@@ -2964,15 +3170,15 @@ export function MultiPage() {
   }
 
   /**
-   * What Conjure is doing right now, or null when it is not running.
+   * What Generate is doing right now, or null when it is not running.
    *
-   * It drives a cover over the rack. Conjure writes the rack in several passes — tone,
+   * It drives a cover over the rack. Generate writes the rack in several passes — tone,
    * then loops and anchors, then the transpose, then tone again — and each pass commits to
    * React, so the knobs visibly jump three or four times before it settles. Every report of
-   * "conjure is broken" in this session turned out to be a screenshot of that, taken
+   * "generate is broken" in this session turned out to be a screenshot of that, taken
    * mid-pass. Covering it is more honest than making it faster: it genuinely is not ready.
    */
-  const [conjureStage, setConjureStage] = useState<string | null>(null);
+  const [generateStage, setGenerateStage] = useState<string | null>(null);
 
   const [backfillNote, setBackfillNote] = useState<string | null>(null);
   const backfillRunningRef = useRef(false);
@@ -3399,8 +3605,9 @@ export function MultiPage() {
             saveAutoRelock(next);
           }}
           tempoAnchorId={tempoAnchorId}
-          onRandomSession={handleConjure}
-          randomDisabled={stemsLibrary.length < 2}
+          onGenerate={handleGenerate}
+          onPulsify={handlePulseRack}
+          generateDisabled={stemsLibrary.length < 2}
         />
     </div>
   );
@@ -3409,19 +3616,19 @@ export function MultiPage() {
     <>
       {portalTarget && createPortal(topBar, portalTarget)}
 
-      {/* Conjure writes the rack in four passes and every one of them commits to React, so
+      {/* Generate writes the rack in four passes and every one of them commits to React, so
           the knobs jump repeatedly before it settles. Cover it: the rack underneath is a
-          half-finished thought and reading it mid-pass is what produced every "conjure is
+          half-finished thought and reading it mid-pass is what produced every "generate is
           broken" report here. `pointer-events-auto` is deliberate — it swallows clicks, so
           a knob cannot be turned into a pass that is about to overwrite it. */}
-      {conjureStage && (
+      {generateStage && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-background/88 backdrop-blur-[2px]">
           <div className="flex flex-col items-center gap-3">
             {/* The character itself, not an escape: a JSX text child is literal text, so
                 `\u2726` renders as those six characters rather than the star. */}
             <span className="text-2xl text-accent animate-pulse">✦</span>
-            <span className="text-xs font-semibold uppercase tracking-[0.2em] text-foreground/70">Conjuring</span>
-            <span className="text-[11px] text-foreground/48">{conjureStage}</span>
+            <span className="text-xs font-semibold uppercase tracking-[0.2em] text-foreground/70">Generating</span>
+            <span className="text-[11px] text-foreground/48">{generateStage}</span>
           </div>
         </div>
       )}

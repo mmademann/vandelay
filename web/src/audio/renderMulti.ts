@@ -1,5 +1,13 @@
 import * as Tone from "tone";
 import type { MultiSlot, MultiMasterSettings } from "../lib/multiSettings";
+import {
+  PULSE_MIN_STEP_SEC,
+  attackFor,
+  busGainFor,
+  planPulseStep,
+  PULSE_CEILING_DB,
+  stepFileSeconds,
+} from "../lib/pulse";
 import { encodeExport } from "./encodeExport";
 import { reverbExportTailSec } from "./reverbSlot";
 import { createOfflineMultiEqChain } from "./multiChain";
@@ -35,6 +43,12 @@ export interface RenderMultiOptions {
    * is displaced.
    */
   phaseBarSec?: Map<string, number>;
+  /**
+   * Detected attack times per slot, in buffer seconds — the same list the UI pushes to the
+   * engine via setHits. Only read when a pattern has snapToOnsets on, and a missing entry
+   * simply means the slices sit on the grid instead of on the plucks.
+   */
+  hits?: Map<string, number[]>;
   export: ExportEncodeOptions;
 }
 
@@ -51,7 +65,7 @@ export function canExportMulti(opts: Pick<RenderMultiOptions, "slots" | "buffers
 }
 
 export async function renderMulti(opts: RenderMultiOptions): Promise<Blob> {
-  const { slots, buffers, masterSettings, masterLoopLength, loopCount, phaseBarSec, export: exportOpts } = opts;
+  const { slots, buffers, masterSettings, masterLoopLength, loopCount, phaseBarSec, hits, export: exportOpts } = opts;
 
   const anySoloed = slots.some((s) => s.soloed);
   const activeSlots = slots.filter(
@@ -114,6 +128,82 @@ export async function renderMulti(opts: RenderMultiOptions): Promise<Blob> {
       const off = phaseOffsetSec(slot.phase ?? 0, phaseBarSec?.get(slot.id) ?? 0, span);
       const headDur = (span - off) / rate;
       const tailDur = off / rate;
+
+
+      /**
+       * A pulsing slot is scheduled note by note, not tiled.
+       *
+       * This is the half of the feature that makes it worth having: Chop and Throw are
+       * gestures the render knows nothing about, but a pattern is stored data, so an export
+       * can and must reproduce it. Every number comes from planPulseStep, the same helper
+       * the live scheduler calls, so a note cannot land in a different place here.
+       *
+       * The main player still runs underneath at the pattern's bed level, which is also
+       * what a gate step closes to — one floor, exactly as live.
+       */
+      if (slot.pulse?.on && slot.pulse.steps.length > 0) {
+        const pulse = slot.pulse;
+        const barFile = phaseBarSec?.get(slot.id) || span;
+        const stepFile = stepFileSeconds(barFile, pulse);
+        const stepHeard = stepFile / rate;
+        if (stepHeard > PULSE_MIN_STEP_SEC) {
+          // The bed, written once: with a pattern of nothing but hits nothing else ever
+          // touches this gain, so this is the only thing making the stem audible under them.
+          const bed = new Tone.Gain(pulse.bedLevel).connect(eq);
+          player.disconnect();
+          player.connect(bed);
+
+          // Same density-scaled trim as live, from the same helper — a dense pattern that
+          // playback tames must not come out of the render louder.
+          // Mirrors the live graph exactly: trim, then the same ceiling. An export that
+          // limits at a different point from playback is not the same recording.
+          const voiceLimiter = new Tone.Limiter(PULSE_CEILING_DB).connect(eq);
+          const voiceBus = new Tone.Gain(busGainFor(pulse, stepHeard, src)).connect(voiceLimiter);
+
+          const steps = Math.ceil(totalDuration / stepHeard) + 1;
+          for (let i = 0; i < steps; i++) {
+            const plan = planPulseStep({
+              pulse,
+              index: i,
+              stepHeardSec: stepHeard,
+              stepFileSec: stepFile,
+              loopStart: slot.loopStart,
+              loopEnd: slot.loopEnd,
+              phaseOffset: off,
+              hits: hits?.get(slot.id),
+              buffer: src,
+            });
+            if (!plan || plan.at >= totalDuration) continue;
+            const atk = Math.min(attackFor(pulse, stepHeard), plan.heardLen * 0.5);
+            if (plan.mode === "gate") {
+              const g = bed.gain;
+              g.setValueAtTime(pulse.bedLevel, plan.at);
+              g.linearRampToValueAtTime(plan.level, plan.at + atk);
+              g.setValueAtTime(plan.level, plan.at + plan.heardLen);
+              g.linearRampToValueAtTime(pulse.bedLevel, plan.at + plan.heardLen + pulse.release);
+              continue;
+            }
+            // One source per note, exactly as live. A reused player carries a state
+            // timeline between notes, and getting that wrong is what made a pulsing slot
+            // accumulate voices until it was a wall of noise.
+            const voiceRate = rate * plan.rateMul;
+            const g = new Tone.Gain(0).connect(voiceBus);
+            const src2 = new Tone.ToneBufferSource({
+              url: toneBuffer,
+              playbackRate: voiceRate,
+              fadeOut: 0.003,
+            }).connect(g);
+            g.gain.setValueAtTime(0, plan.at);
+            g.gain.linearRampToValueAtTime(plan.level, plan.at + atk);
+            g.gain.setValueAtTime(plan.level, plan.at + plan.heardLen);
+            g.gain.linearRampToValueAtTime(0, plan.at + plan.heardLen + pulse.release);
+            // Buffer seconds, not heard seconds — the duration Tone wants is tape, and at
+            // x4 a note of the same length reads four times as much of it.
+            src2.start(plan.at, plan.pos, (plan.heardLen + pulse.release) * voiceRate);
+            src2.stop(plan.at + plan.heardLen + pulse.release + 0.003);
+          }
+        }
+      }
 
       // Schedule enough repeats within each master loop pass so shorter slots loop
       // continuously (matching live engine behavior where player.loop = true).

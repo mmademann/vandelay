@@ -768,3 +768,30 @@ export function findHits(buffer: AudioBuffer, startSec: number, endSec: number):
   }
   return hits;
 }
+
+/**
+ * How percussive a stem is: attacks per second over a sampled window, 0 upward.
+ *
+ * Pulse mode lives or dies on this. A gate or a slice only reads as a hit if there is an
+ * attack under it, so a sustained pad pulsed is a fan and a plucked dulcimer pulsed is a
+ * marimba part — and until this is measured the picker has no way to tell them apart and
+ * hands you either with equal confidence.
+ *
+ * Deliberately `findHits` and not a new detector: that is the same envelope-and-flux pass
+ * `estimateBpm` uses, it already high-passes by first difference so a sub-bass rumble does
+ * not read as an attack, and a second opinion on "what is a hit" is exactly how two parts
+ * of this app end up disagreeing about the same audio.
+ *
+ * Measured on a 30s window from the middle, not the whole file: the cost is linear in
+ * length and a four-minute stem does not become a different instrument halfway through.
+ * Returns hits per second — roughly 0 for a drone, 1-3 for a sparse plucked part, 4+ for
+ * something busy.
+ */
+export function transientDensity(buffer: AudioBuffer): number {
+  const dur = buffer.duration;
+  if (!(dur > 0.5)) return 0;
+  const window = Math.min(30, dur);
+  const start = Math.max(0, (dur - window) / 2);
+  const hits = findHits(buffer, start, start + window);
+  return hits.length / window;
+}

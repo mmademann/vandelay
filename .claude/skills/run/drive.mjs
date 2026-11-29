@@ -344,14 +344,14 @@ await attempt("clearPendingTake", async () => {
 // catch a graph that only exists in the live context (the convolver bug did exactly that),
 // an empty master, or a throw in Tone.Offline. It still says nothing about how it SOUNDS.
 /**
- * Conjure builds a whole rack by itself, so the only honest check is to press it and look.
+ * Generate builds a whole rack by itself, so the only honest check is to press it and look.
  *
  * Deliberately last: it replaces the loaded slots, so everything above it would be testing
  * a different rack. Asserts the three things it claims to do — three slots, a tempo anchor
  * chosen, and the loops actually trimmed rather than left as whole tracks.
  */
-await attempt("conjure", async () => {
-  await page.getByRole("button", { name: /Conjure/i }).first().click({ timeout: 10000 });
+await attempt("generate", async () => {
+  await page.getByRole("button", { name: /Generate/i }).first().click({ timeout: 10000 });
   // It navigates, decodes three stems, then runs the Suggest ranking over them.
   await page.waitForFunction(() => document.querySelectorAll("canvas").length >= 3, null, { timeout: 180000 });
   await page.waitForTimeout(8000);
@@ -363,7 +363,7 @@ await attempt("conjure", async () => {
    * tempo detection and stretching, with the final per-slot tone pass after that. The
    * pitch is therefore the first thing to land, not the last. Three identical reverb
    * values are a ranking's signature; three different ones mean the screw has run, which
-   * is the actual end of Conjure.
+   * is the actual end of Generate.
    */
   const reverbs = () =>
     page.evaluate(() => [...document.body.innerText.matchAll(/Reverb\s*(\d+)%/gi)].map((m) => m[1]).join(","));
@@ -372,7 +372,7 @@ await attempt("conjure", async () => {
   // reported a bug that was not there. Waiting on the tone merely being non-uniform is no
   // better: the opening screw already made it so, before the ranking had even run.
   // So: wait for the pitch, remember the tone at that moment, then wait for it to CHANGE.
-  // That change is the last thing Conjure does and nothing else produces it.
+  // That change is the last thing Generate does and nothing else produces it.
   await page.waitForFunction(
     () => /Pitch\s*[+-]?[1-9]\d*st/i.test(document.body.innerText),
     null, { timeout: 180000 },
@@ -383,46 +383,46 @@ await attempt("conjure", async () => {
     toneAtPitch, { timeout: 180000 },
   ).catch(() => {});
   await page.waitForTimeout(2000);
-  step.conjureSlots = await page.locator("canvas").count();
-  if (step.conjureSlots < 3) throw new Error(`expected 3 slots, got ${step.conjureSlots}`);
+  step.generateSlots = await page.locator("canvas").count();
+  if (step.generateSlots < 3) throw new Error(`expected 3 slots, got ${step.generateSlots}`);
   const body = await page.locator("body").innerText();
   // Suggest pins a tempo anchor as part of applying a candidate; without one nothing is matched.
-  if (!/tempo anchor/i.test(body)) throw new Error("no tempo anchor after conjure");
-  step.conjureAnchored = true;
+  if (!/tempo anchor/i.test(body)) throw new Error("no tempo anchor after generate");
+  step.generateAnchored = true;
   // A raw id here would mean the title race is back, on the path that loads three at once.
   const bareIds = (body.match(/\b[A-Za-z0-9_-]{11}\b/g) ?? []).filter((t) => /[A-Z]/.test(t) && /[a-z]/.test(t) && /[0-9_-]/.test(t));
-  step.conjureSuspectIds = bareIds.length;
+  step.generateSuspectIds = bareIds.length;
 
-  // Conjure claims four things beyond loading slots, and every one has been reported broken.
+  // Generate claims four things beyond loading slots, and every one has been reported broken.
   // Asserted rather than taken on trust.
-  step.conjureLoopSpans = [...body.matchAll(/(\d+:\d{2})\s*\/\s*(\d+:\d{2})/g)].map((m) => m[2]);
+  step.generateLoopSpans = [...body.matchAll(/(\d+:\d{2})\s*\/\s*(\d+:\d{2})/g)].map((m) => m[2]);
   const speed = body.match(/(\d\.\d{2})×/);
-  step.conjureMasterSpeed = speed ? speed[1] : "(none)";
-  step.conjureReverbs = [...body.matchAll(/Reverb\s*(\d+)%/gi)].map((m) => Number(m[1]));
-  step.conjureDelays = [...body.matchAll(/Delay\s*(\d+)%/gi)].map((m) => Number(m[1]));
+  step.generateMasterSpeed = speed ? speed[1] : "(none)";
+  step.generateReverbs = [...body.matchAll(/Reverb\s*(\d+)%/gi)].map((m) => Number(m[1]));
+  step.generateDelays = [...body.matchAll(/Delay\s*(\d+)%/gi)].map((m) => Number(m[1]));
   // The readout is `playhead / loop length` (SlotStrip), NOT `duration / loop` — comparing
   // the two halves against each other, as this first did, compares a position with a length
   // and means nothing. The track's own duration is never printed, so bound the loop instead:
   // `bestLoop` answers "no tempo" by returning the whole file, and that lands in the tens of
   // minutes on this library. No chosen region is three minutes long.
   const secs = (t) => Number(t.split(":")[0]) * 60 + Number(t.split(":")[1]);
-  step.conjurePitches = [...body.matchAll(/Pitch\s*([+-]?\d+)st/gi)].map((m) => Number(m[1]));
+  step.generatePitches = [...body.matchAll(/Pitch\s*([+-]?\d+)st/gi)].map((m) => Number(m[1]));
   if (speed && speed[1] === "1.00") throw new Error("master speed left at 1.00x");
-  if (step.conjureReverbs.length && step.conjureReverbs.every((r) => r === 0)) throw new Error("every slot left dry");
-  if (step.conjureDelays.length && step.conjureDelays.every((d) => d === 0)) throw new Error("every slot left without an echo");
+  if (step.generateReverbs.length && step.generateReverbs.every((r) => r === 0)) throw new Error("every slot left dry");
+  if (step.generateDelays.length && step.generateDelays.every((d) => d === 0)) throw new Error("every slot left without an echo");
   // The final tone pass rolls per slot, so three identical numbers mean a single uniform
   // writer got there last — which is what an overrunning arrange used to do.
-  if (step.conjureReverbs.length > 1 && new Set(step.conjureReverbs).size === 1)
-    throw new Error(`every slot got the same tone (${step.conjureReverbs[0]}%) — the final screw was overwritten`);
-  const whole = step.conjureLoopSpans.filter((s) => secs(s) > 180);
+  if (step.generateReverbs.length > 1 && new Set(step.generateReverbs).size === 1)
+    throw new Error(`every slot got the same tone (${step.generateReverbs[0]}%) — the final screw was overwritten`);
+  const whole = step.generateLoopSpans.filter((s) => secs(s) > 180);
   if (whole.length > 0)
     throw new Error(`no loop region chosen — ${whole.join(", ")} is the whole track, not a region`);
   // The key anchor used to come out at Pitch 0, playing exactly as the record does.
-  if (step.conjurePitches.length && step.conjurePitches.every((p) => p === 0))
+  if (step.generatePitches.length && step.generatePitches.every((p) => p === 0))
     throw new Error("nothing transposed — the rack is still in its original key");
   if (!/tempo anchor/i.test(body)) throw new Error("no tempo anchor set");
 });
-await shot("07-conjure");
+await shot("07-generate");
 
 await attempt("export", async () => {
   await page.getByRole("button", { name: /↓ Export/ }).first().click({ timeout: 10000 });

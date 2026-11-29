@@ -1,5 +1,6 @@
 import { analyzeAudio } from "./audioAnalysis";
 import { computeStemViability } from "./autoGain";
+import { transientDensity } from "./loopSnap";
 import { getTrackMeta, putTrackMeta } from "./trackMetaCache";
 import type { StemName } from "../audio/dubEngine";
 
@@ -8,13 +9,13 @@ import type { StemName } from "../audio/dubEngine";
  *
  * Key and BPM are already detected on the decode path and cached per stem forever, so the
  * library heals itself — but only for stems you have actually played. Most of a library
- * this size has never been loaded, which is the root of Conjure's worst behaviour: it picks
+ * this size has never been loaded, which is the root of Generate's worst behaviour: it picks
  * on cached metadata, and `pairCost` prices an unknown key and tempo as a middling penalty,
  * so with almost everything unknown almost every pick is a guess between equals. It also
  * leaves `bestLoop` with no tempo, and its answer to no tempo is the whole track.
  *
  * Viability comes along for free, since the buffer is already decoded: a stem measured as
- * near-silent is dropped from Conjure's pools, which is what stops it handing you a bass
+ * near-silent is dropped from Generate's pools, which is what stops it handing you a bass
  * stem that is three minutes of inaudible sub.
  *
  * Deliberately one stem at a time. The worker holds one WASM heap and a parallel sweep
@@ -47,13 +48,21 @@ export interface BackfillResult {
   cancelled: boolean;
 }
 
-/** A stem already carries a usable record when its BPM is present — see the decode path. */
+/**
+ * A stem is done when it has a BPM *and* a transient density.
+ *
+ * Both halves, deliberately. The library was swept before transient density existed, so
+ * every one of those records has a key and a BPM and no density — and gating on the BPM
+ * alone would report the whole library as already measured while Pulse had nothing to rank
+ * on. Same rule as the key-without-BPM case before it: a partial record is incomplete, so
+ * old tracks heal on the next sweep instead of staying stale behind a cache hit.
+ */
 function alreadyMeasured(
   meta: Awaited<ReturnType<typeof getTrackMeta>>,
   stem: StemName,
 ): boolean {
   const got = meta?.stemAnalysis?.[stem];
-  return got !== undefined && got.bpm !== undefined;
+  return got !== undefined && got.bpm !== undefined && meta?.stemTransients?.[stem] !== undefined;
 }
 
 export async function backfillLibraryAnalysis(
@@ -104,6 +113,7 @@ export async function backfillLibraryAnalysis(
           new Promise<null>((r) => setTimeout(() => r(null), 60000)),
         ]);
         const viable = computeStemViability(buffer);
+        const density = transientDensity(buffer);
         /**
          * `addedAt: 0`, not `Date.now()` — this is not a track anyone just added.
          *
@@ -127,6 +137,7 @@ export async function backfillLibraryAnalysis(
             [stem]: { key: result?.key ?? null, bpm: result?.bpm },
           },
           stemViability: { ...(fresh.stemViability ?? {}), [stem]: viable },
+          stemTransients: { ...(fresh.stemTransients ?? {}), [stem]: density },
         });
         analysed++;
       } catch (err) {

@@ -110,6 +110,11 @@ const PROPERTIES = [
     skip: { engine: "badge state" }, render: false, skipRender: "badge state" },
   { name: "matchedBasePitch",  session: true, saved: true, engine: false,
     skip: { engine: "badge state" }, render: false, skipRender: "badge state" },
+  // Pulse is the first slot property since phase that has to reach ALL FOUR surfaces, and
+  // for the same reason: it is stored data rather than a gesture, so an export that ignores
+  // it renders a drone where the rack pulsed. Chop and Throw are deliberately absent from
+  // this table — they are momentary and there is nothing to persist.
+  { name: "pulse",             session: true, saved: true, engine: true,  render: true },
 ];
 
 console.log("Surface coverage — the checklist, enforced against the source");
@@ -140,7 +145,7 @@ section("2. every persisted property is in MultiSlotSavedSettings (refresh)");
 section("3. EVERY saveSlotSettings call site writes EVERY saved property");
 {
   const sites = [...callBodies(multiPage, "saveSlotSettings"), ...callBodies(slotStrip, "saveSlotSettings")];
-  ok("found the expected number of call sites (7)", sites.length === 7, `found ${sites.length}`);
+  ok("found the expected number of call sites (8)", sites.length === 8, `found ${sites.length}`);
   for (const site of sites) {
     const missing = PROPERTIES.filter((p) => p.saved)
       .map((p) => (typeof p.saved === "string" ? p.saved : p.name))
@@ -862,58 +867,69 @@ section("12l. an uploaded file is a track like any other");
      "a header cannot carry the non-ASCII characters real filenames have");
 }
 
-section("12r. Conjure decides, it does not shuffle");
+section("12r. Generate decides, it does not shuffle");
 {
-  const conjure = read("lib/conjureSlots.ts");
+  const generate = read("lib/generateSlots.ts");
   // The button it replaces knew nothing about key or tempo, so most racks it built were
   // thrown away. Everything needed was already cached per stem and simply unread.
   ok("picking is scored on key and stretch, using the same helpers Suggest ranks with",
-     /import \{ keyDistance, stretchCost \} from "\.\/suggestSetup"/.test(conjure)
-       && /function pairCost/.test(conjure),
+     /import \{ keyDistance, stretchCost \} from "\.\/suggestSetup"/.test(generate)
+       && /function pairCost/.test(generate),
      "a second scoring scheme would let the pick and the ranking that follows it disagree");
   ok("an unknown key or tempo is a penalty, not a free pass",
-     /kd === null \? 3 : kd/.test(conjure) && /: 2;/.test(conjure),
+     /kd === null \? 3 : kd/.test(generate) && /: 2;/.test(generate),
      "scoring absence as zero made unanalysed stems win every time — the opposite of informed");
   ok("three slots, one role each, and never two from one record",
-     /const ROLE_SHAPES: StemName\[\]\[\]\[\] = \[/.test(conjure)
-       && /chosen\.some\(\(c\) => c\.trackId === cand\.trackId\)/.test(conjure),
+     /const ROLE_SHAPES: StemName\[\]\[\]\[\] = \[/.test(generate)
+       && /chosen\.some\(\(c\) => c\.trackId === cand\.trackId\)/.test(generate),
      "a rack of three stems off one track is not a combination");
   ok("a rack can come out without drums",
-     /\[\["other"\], \["vocals"\], \["other"\]\]/.test(conjure),
+     /\[\["other"\], \["vocals"\], \["other"\]\]/.test(generate),
      "with only drums-led shapes there is no press that reaches a drumless rack");
   ok("the whole library competes; measurement only breaks ties",
      // Gating entry on cached analysis collapsed the pool to the few tracks that had been
-     // loaded, and Conjure returned the same two records on every press.
-     !/measured\.length > 0 \? measured : pool/.test(conjure)
-       && /for \(const cand of shuffle\(pool\)\)/.test(conjure),
+     // loaded, and Generate returned the same two records on every press.
+     !/measured\.length > 0 \? measured : pool/.test(generate)
+       && /for \(const cand of shuffle\(pool\)\)/.test(generate),
      "ties are the common case with an unanalysed library, and a strict < keeps library order");
   ok("a fresh BPM detection is used, not re-read from the ref",
      /detectedBpm: e\.detectedBpm \?\? detected\.get\(e\.slot\.id\)\?\.bpm/.test(multiPage)
        && /detectedKey: e\.detectedKey \?\? detected\.get\(e\.slot\.id\)\?\.key/.test(multiPage),
      "invariant 17: entriesRef is a render behind, so Suggest discarded every slot it had just measured and silently ranked nothing");
-  ok("a bass stem is not in every rack",
-     (conjure.match(/\["bass"\]/g) ?? []).length === 1,
-     "a demucs bass stem is usually sub and little else — one per rack, every time, is a rumble");
+  // Per TABLE, not per file: there are two shape tables now (Generate's and Pulse's) and
+  // counting across both made adding the second one look like a regression.
+  for (const table of ["ROLE_SHAPES", "PULSE_SHAPES"]) {
+    const body = generate.match(new RegExp(`const ${table}: StemName\\[\\]\\[\\]\\[\\] = \\[([\\s\\S]*?)\\n\\];`));
+    ok(`${table}: a bass stem is not in every rack`,
+       !!body && (body[1].match(/\["bass"\]/g) ?? []).length === 1,
+       "a demucs bass stem is usually sub and little else — one per rack, every time, is a rumble");
+  }
+  ok("a pulse rack never takes drums",
+     /const PULSE_SHAPES: StemName\[\]\[\]\[\] = \[/.test(generate)
+       && !/\["drums"\]/.test(generate.split("const PULSE_SHAPES")[1].split("];")[0])
+       && /buildPulseSlots\(/.test(generate) && /buildPulseSlots\(/.test(multiPage),
+     "the rhythm in this music comes from re-attacking pitched material; a drum stem does "
+     + "not reinforce that pulse, it replaces it");
   ok("it reads cached metadata rather than decoding the library",
      /const metas = await getAllTrackMeta\(\);/.test(multiPage)
-       && /buildConjureSlots\(stemsLibrary, metas, viabilityMapRef\.current\)/.test(multiPage),
+       && /buildGenerateSlots\(stemsLibrary, metas, viabilityMapRef\.current\)/.test(multiPage),
      "a library-wide search cannot decode hundreds of stems to find three");
   ok("the setup half waits for the decode, then goes through the normal Suggest path",
-     /const want = pendingConjureRef\.current;/.test(multiPage)
+     /const want = pendingGenerateRef\.current;/.test(multiPage)
        && /if \(entries\.some\(\(e\) => e\.loading\)\) return;/.test(multiPage)
        // A failed decode is settled, not pending: it leaves loading false and no buffer, so
-       // folding the two into one guard stalled Conjure forever and said nothing.
+       // folding the two into one guard stalled Generate forever and said nothing.
        && /setSuggestNote\("a stem failed to load/.test(multiPage)
        && /await handlePickSuggestion\(0\);/.test(multiPage),
      "applying the candidate directly would skip the undo snapshot and leave the panel out of step");
-  // Both of these shipped broken and both read as "Conjure only works sometimes".
-  ok("the setup only fires for the rack Conjure asked for",
-     /pendingConjureRef = useRef<string\[\] \| null>/.test(multiPage)
+  // Both of these shipped broken and both read as "Generate only works sometimes".
+  ok("the setup only fires for the rack Generate asked for",
+     /pendingGenerateRef = useRef<string\[\] \| null>/.test(multiPage)
        && /if \(entries\.length !== want\.length\) return;/.test(multiPage)
        && /if \(!want\.every\(\(id\) => entries\.some\(\(e\) => e\.slot\.id === id\)\)\) return;/.test(multiPage),
-     "a bare boolean fires against whatever rack is already loaded — press Conjure over a finished rack and it screws THAT one, then the new slots arrive with the flag already spent");
+     "a bare boolean fires against whatever rack is already loaded — press Generate over a finished rack and it screws THAT one, then the new slots arrive with the flag already spent");
   ok("the setup does not cancel itself",
-     !/return \(\) => \{ cancelled = true; \};/.test(conjure)
+     !/return \(\) => \{ cancelled = true; \};/.test(generate)
        && /const stillOurs = \(\) =>/.test(multiPage),
      "the effect watches `entries` and the setup calls setEntries on its first step, so an effect-cleanup cancel token aborted the run that triggered it — regions, anchors and matching all skipped");
   ok("the rack is transposed, and unlinked so the transpose is audible",
@@ -924,25 +940,30 @@ section("12r. Conjure decides, it does not shuffle");
   // One constant onto every pitch, NOT a move on the anchor plus a re-match. The intervals
   // are what the match already decided and the transpose does not change them, so
   // rediscovering them costs Essentia and a stretch per slot for an identical rack — the
-  // whole reason Conjure took minutes to settle.
-  ok("transposing does not re-run the key match",
-     !/async function transposeRack\(\)[\s\S]*?await handleLockAll\(\);[\s\S]*?\n  \}/.test(multiPage)
-       && /await handleTempoMatchAll\(\);\n  \}/.test(multiPage),
-     "a uniform shift preserves every interval, so only the GRID needs rebuilding");
+  // whole reason Generate took minutes to settle.
+  // Scoped to transposeRack's OWN body. This used to span the file with [\s\S]*?, so it
+  // failed the moment any later function called handleLockAll — a rule that fires on
+  // unrelated code is worse than no rule, because the fix looks like a revert.
+  {
+    const body = fnBody(multiPage, "async function transposeRack()") ?? "";
+    ok("transposing does not re-run the key match",
+       !/await handleLockAll\(\);/.test(body) && /await handleTempoMatchAll\(\);/.test(body),
+       "a uniform shift preserves every interval, so only the GRID needs rebuilding");
+  }
   ok("matchedBasePitch moves with the transpose",
      /const base = \(x\.matchedBasePitch \?\? 0\) \+ by;/.test(multiPage),
      "computeIsMatched compares pitch against that baseline, so leaving it put drops the MATCHED badge off a rack that is still matched");
   // Four passes, each committing to React, so the rack visibly rewrites itself several
-  // times. Every "conjure is broken" report in this area was a screenshot taken mid-pass.
-  // The screw runs twice per conjure, so any knob that reads its own value and adds to it
+  // times. Every "generate is broken" report in this area was a screenshot taken mid-pass.
+  // The screw runs twice per press, so any knob that reads its own value and adds to it
   // compounds — bassBoost did exactly that and walked up several dB a press, with a 20dB
   // limit far too high to catch it.
   ok("the screw sets its knobs rather than adding to them",
      !/bassBoost: e\.slot\.effects\.bassBoost \+/.test(multiPage),
      "two passes per press plus whatever the last press left is not a roll, it is a ratchet");
-  ok("the rack is covered while Conjure is still writing it",
-     /const \[conjureStage, setConjureStage\] = useState<string \| null>\(null\);/.test(multiPage)
-       && /\{conjureStage && \(/.test(multiPage),
+  ok("the rack is covered while Generate is still writing it",
+     /const \[generateStage, setGenerateStage\] = useState<string \| null>\(null\);/.test(multiPage)
+       && /\{generateStage && \(/.test(multiPage),
      "a half-written rack on screen reads as a broken feature");
   ok("no key anchor is pre-pinned",
      !/pendingReferenceIdRef\.current = uuids/.test(multiPage),
@@ -2572,6 +2593,153 @@ section("13. expensive analysis is memoised");
 {
   ok("estimateBpm results are cached", /WeakMap/.test(multiPage) && /sourceBpm/.test(multiPage),
      "~30ms per call; uncached it stalls every render");
+}
+
+
+section("14. Pulse — a pattern is data, not a gesture");
+{
+  const pulse = read("lib/pulse.ts");
+  const generateSlots = read("lib/generateSlots.ts");
+
+  // The whole reason this feature is allowed to exist alongside Chop: Chop cannot be
+  // exported because the render reads knob values and knows nothing about presses. A
+  // pattern is stored, so there is no excuse — and no second copy of the arithmetic.
+  ok("live and export plan every step through the same helper",
+     /export function planPulseStep\(/.test(pulse)
+       && /planPulseStep\(\{/.test(engine)
+       && /planPulseStep\(\{/.test(render),
+     "two schedulers deriving the same note's time, level and slice independently is how "
+     + "every bug in this area started: each formula correct on its own, the two surfaces "
+     + "drifting apart. The engine schedules a horizon at a time off a clock and the render "
+     + "plans the whole span up front, so the arithmetic cannot live in either of them");
+
+  ok("steps are heard time and slices are file time",
+     /pulseStepHeardSec/.test(engine)
+       && /pulseStepFileSec/.test(engine)
+       && /stepHeardSec: stepSec/.test(engine)
+       && /stepFileSec: stepFile/.test(render),
+     "a step is an event in the room, like a delay, so it divides the bar as HEARD; a slice "
+     + "is a buffer offset, like Phase, so it is FILE time. Confusing them is wrong by "
+     + "exactly the playback-rate factor and passes every per-function test");
+
+  ok("one floor, not a gate depth beside a bed level",
+     /bedLevel/.test(pulse) && !/\bdepth: number;.*gate/.test(pulse)
+       && /mainLevel/.test(engine),
+     "the bed under the hits and the level a gate step closes to are the same node and the "
+     + "same question. Two dials for it left any pattern mixing both step types ambiguous "
+     + "about which one owned mainGate");
+
+  ok("the chop crossfade returns the main player to the bed, not to unity",
+     /\[slot\.mainGate, toChop \? 0 : slot\.mainLevel\]/.test(engine),
+     "hard-coding 1 on release would wipe the bed every time a chop ended on a pulsing slot");
+
+  ok("Chop takes precedence over a running pattern",
+     /if \(slot\.pulse\?\.on\) this\.releasePulseVoices\(slot, t\);/.test(engine)
+       && /slot\.pulseNextStep = undefined;/.test(engine),
+     "both re-trigger the same slot and Chop is answering a finger. Clearing pulseNextStep "
+     + "on release is what makes the pattern rejoin on the grid instead of at the step it "
+     + "was interrupted on");
+
+  ok("steps are scheduled ahead, never fired from the timer",
+     /PULSE_HORIZON/.test(engine) && /setInterval\(\(\) => this\.pulseTick\(\)/.test(engine)
+       && /for \(let guard = 0; guard < \d+; guard\+\+\)/.test(engine),
+     "a note placed where the event loop happened to be is audibly loose at sixteenths — "
+     + "the same sloppy-timer-precise-timestamp trick midiOut.ts uses for MIDI clock. The "
+     + "guard is for a backgrounded tab returning with an hour of steps owed");
+
+  ok("every note is a one-shot source, capped, that disposes itself",
+     /new Tone\.ToneBufferSource\(/.test(engine) && /new Tone\.ToneBufferSource\(/.test(render)
+       && /onended: \(\) =>/.test(engine)
+       && /if \(live\.length >= PULSE_VOICES\) return;/.test(engine)
+       && !/voice\.player/.test(engine),
+     "a reused Tone.Player carries a state timeline between notes: restarting one that is "
+     + "still sounding has to cancel the old source, its stop and its envelope at exactly "
+     + "the right times, and any one of those that did not take left a note playing on. "
+     + "Nothing in the bookkeeping knew, so a slot accumulated voices until it was a dozen "
+     + "copies of the track — clean for a few seconds, then noise, with the meter reading "
+     + "+13dB from a source peaking at 0.45. A source that plays once has no state to get "
+     + "wrong, and the cap bounds the worst case");
+
+  ok("jitter is a seeded hash, not a random draw",
+     /export function stepJitter/.test(pulse) && /seed: number/.test(pulse)
+       && !/Math\.random\(\)/.test(fnBody(pulse, "export function planPulseStep") ?? ""),
+     "re-rolled randomness makes the export differ from what was heard, which breaks "
+     + "invariant 2. A hash needs no state, which matters because the two schedulers visit "
+     + "the same steps in different orders");
+
+  ok("patterns are copied per slot, never shared",
+     /makePulse\(\{ \.\.\.d, rotate: i \* spread \}\)/.test(multiPage),
+     "'one master figure rotated per voice' is what the generator DOES, not a structure to "
+     + "keep in sync. A shared pattern object would need syncing, would orphan on removal, "
+     + "and would stop a slot's figure being editable on its own");
+
+  ok("the rack generator rotates, splits bands and clears the wash",
+     /bandTiltFor\(i\)/.test(multiPage) && /Pulse Rack/.test(transport)
+       && /grit: 0,/.test(multiPage) && /bassBoost: 0,/.test(multiPage)
+       && /reverbDecay: Math\.min\(e\.slot\.effects\.reverbDecay, [\d.]+\)/.test(multiPage)
+       && /reverbWet: Math\.min\(e\.slot\.effects\.reverbWet, [\d.]+\)/.test(multiPage)
+       && /const gain = Math\.min\(e\.slot\.gain, 0\);/.test(multiPage)
+       && /PULSE_BUS_TRIM/.test(read("lib/pulse.ts")),
+     "the same figure on every voice at the same offset is a flam, and three voices of "
+     + "similar material in one band is the mud this music lives or dies by. Generate's "
+     + "screw pass puts a long reverb, grit and a bass boost on every slot — right for a "
+     + "slowed rack, fatal to a pulse, and taming it HERE keeps the two features from "
+     + "negotiating over the same knobs");
+
+  ok("Pulse Rack is its own pipeline, not Generate plus cleanup",
+     /async function handlePulseRack\(\)/.test(multiPage)
+       && /buildPulseSlots\(stemsLibrary, metas, viabilityMapRef\.current\)/.test(multiPage)
+       && /const want = pendingPulseRef\.current;/.test(multiPage)
+       && /await handleComputeSuggestions\(\);\n        if \(suggestionsRef\.current\.length > 0\) await handlePickSuggestion\(0\);/.test(multiPage)
+       && /pendingPulseRef = useRef<string\[\] \| null>/.test(multiPage),
+     "a pattern over a four-minute region is a wash with holes in it, so SOMETHING has to "
+     + "pick the loops: Suggest does, and the pulse voicing runs after it so the tone it "
+     + "writes is overwritten rather than undone. "
+     + "chaining it onto Generate meant inheriting the screw pass — a long reverb, grit and a "
+     + "bass boost on every slot — and then undoing most of it. Ids rather than a boolean "
+     + "for the same reason Generate uses ids: a boolean fires against the previous rack");
+
+  ok("the pulse picker prefers stems with attacks in them",
+     /export function transientDensity/.test(loopSnap)
+       && /function densityPenalty/.test(generateSlots)
+       && /preferDense \? densityPenalty\(cand\) : 0/.test(generateSlots)
+       && /stemTransients/.test(read("lib/trackMetaCache.ts")),
+     "a pattern on a stem with no attacks is a tremolo on a drone, and no amount of key and "
+     + "tempo agreement rescues it. findHits rather than a new detector, so the app has one "
+     + "opinion about what a hit is");
+
+  ok("a record measured before density existed counts as incomplete",
+     /meta\?\.stemTransients\?\.\[stem\] !== undefined/.test(read("lib/analyzeLibrary.ts"))
+       && /needsDensity/.test(multiPage),
+     "the whole library was swept before this field existed, so gating the sweep on the BPM "
+     + "alone would report every stem as done while Pulse had nothing to rank on — the same "
+     + "trap the key-without-BPM records fell into");
+
+  ok("speed is a rate multiplier, not the grid",
+     /export const PULSE_RATES/.test(pulse)
+       && /export function stepFileSeconds/.test(pulse)
+       && /stepFileSeconds\(bar, pulse\)/.test(engine)
+       && /stepFileSeconds\(barFile, pulse\)/.test(render),
+     "changing steps-per-bar re-spreads the SAME hit count over a finer grid, so it sounds "
+     + "identical and reads as a dead control. The rate divides the step itself, in both "
+     + "time domains at once — divide only the heard one and the figure skips, because its "
+     + "slices still advance at the old speed");
+
+  ok("the trim falls as the pattern gets busier",
+     /export function busTrimFor/.test(pulse)
+       && /return PULSE_BUS_TRIM \/ overlap;/.test(pulse)
+       && /new Tone\.Limiter\(PULSE_CEILING_DB\)/.test(engine)
+       && /new Tone\.Limiter\(PULSE_CEILING_DB\)/.test(render)
+       && /busGainFor\(slot\.pulse, this\.pulseStepHeardSec\(slot\)/.test(engine)
+       && /busGainFor\(pulse, stepHeard, src\)/.test(render)
+       && /export function bufferPeak/.test(pulse),
+     "a fixed trim is right at exactly one density: sixty-four hits a second is twenty "
+     + "voices summing into the same reverb, and the tail distorts long before the dry "
+     + "signal does. Square root because voices sum incoherently");
+
+  ok("the lane draws the pattern as it SOUNDS",
+     /rotatedSteps\(slot\.pulse\.steps, slot\.pulse\.rotate\)/.test(slotStrip),
+     "drawing the unrotated steps makes the rotate buttons look like they do nothing");
 }
 
 console.log(`\n${checks - fails}/${checks} checks passed`);

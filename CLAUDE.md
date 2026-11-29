@@ -128,7 +128,7 @@ collision made a grep in this area ambiguous. `sanitizeEffects` still reads the 
   11-semitone drop to reach a note one semitone up is nearly an octave of artefacts, and
   with `linkPitch` on it drags speed with it. `computeIsMatched` compares modulo 12, so the
   badge is unaffected.
-- **Auto-match on load**: if a reference slot is pinned, incoming slot gets `speed` + `linkPitch` copied from reference, and `pitch` offset by `refSem - tgtSem`. If either side has no detected key, speed/linkPitch are still copied and the slot takes the **anchor's own pitch** — not 0. Zero was only ever right because the anchor was always at 0 too; once Conjure can transpose the anchor, 0 means "several semitones away from the rest of the rack", and a drum stem never detects a key, so it is the likeliest slot to land there.
+- **Auto-match on load**: if a reference slot is pinned, incoming slot gets `speed` + `linkPitch` copied from reference, and `pitch` offset by `refSem - tgtSem`. If either side has no detected key, speed/linkPitch are still copied and the slot takes the **anchor's own pitch** — not 0. Zero was only ever right because the anchor was always at 0 too; once Generate can transpose the anchor, 0 means "several semitones away from the rest of the rack", and a drum stem never detects a key, so it is the likeliest slot to land there.
 - **`computeIsMatched`**: slot is considered matched if speed matches reference and pitch is within any octave multiple (multiples of 12) of the auto-match target. This keeps the MATCHED badge visible after octave shifts.
 - **Anchor persistence**: reference slot saved to localStorage (`loadAnchorKey`/`saveAnchorKey`). Restored synchronously at the top of the URL reconciler effect (before any `await`) so all async slot loads see it. Named sessions restore reference via `pendingReferenceIdRef` instead.
 
@@ -197,10 +197,13 @@ web/src/
     multiSettings.ts    MultiSlot/Session types, per-slot localStorage CRUD, named sessions, anchor key, throw settings
     multiExport.ts      MultiExportFile type, buildExport/saveExportToServer/loadExportFromServer/applyImport — full state backup to server
     vibePresets.ts       GENRE_PRESETS (Dub/Lo-fi/Ambient/Dry × stem role), STEM_AUTO_PRESETS, randomizeEffects(), RANDOMIZE_RANGES
-    conjureSlots.ts      buildConjureSlots() — picks THREE stems that fit, scored on cached key + BPM from
+    generateSlots.ts      buildGenerateSlots() — picks THREE stems that fit, scored on cached key + BPM from
                          trackMetaCache using Suggest's own keyDistance/stretchCost. Replaced randomCombinator,
                          which shuffled. Picking is metadata-only (a library-wide search cannot decode); the
                          rack is then set up by the normal Suggest path once the buffers exist.
+    pulse.ts             Pulse patterns + every pure function over them — euclid(), rotatedSteps(),
+                         planPulseStep() (the ONE step planner live playback and the offline
+                         render share), bandTiltFor(), stepJitter(), sanitizePulse()
     audioAnalysis.ts     Web Worker manager for Essentia — analyzeAudio(), rootSemitone(), preloadEssentia()
     loopSnap.ts          snapLoop(), quantizeToGrid(), phaseShiftLoop(), estimateBpm(), DELAY_DIVISIONS, PHASE_DIVISIONS, TEMPO_RELATIONS + autoTempoRelation()/stretchForRelation()/stepTempoRelation()
     trackMetaCache.ts    IndexedDB track metadata including detectedKey/detectedBpm
@@ -208,7 +211,7 @@ web/src/
 
 ## Multi UI layout (current)
 
-**Transport bar** (top): `Session <name>` button (names the active session; falls back to `Sessions (N)`) · `▶ Play All` / `⏸ Pause All` (+ `Fade` half) · `⏮` (Rewind All) · `● Rec` · master speed slider · `✨ Suggest` (floating panel: ranked whole-rack proposals, saved versions, undo) · `⚓ Match All` (keys then tempos — the order that holds; the two below are the single-dimension fallbacks) · `↻ Match Keys` · `↻ Match Tempos` (with an inline result chip after quantizing) · `↻ Re-match N` (only while slots are stale) · `auto-match on/off` · `↓ Export` (floating panel) · `✦ Conjure` · `↯ Throw` (floating panel)
+**Transport bar** (top): `Session <name>` button (names the active session; falls back to `Sessions (N)`) · `▶ Play All` / `⏸ Pause All` (+ `Fade` half) · `⏮` (Rewind All) · `● Rec` · master speed slider · `✨ Suggest` (floating panel: ranked whole-rack proposals, saved versions, undo) · `⚓ Match All` (keys then tempos — the order that holds; the two below are the single-dimension fallbacks) · `↻ Match Keys` · `↻ Match Tempos` (with an inline result chip after quantizing) · `↻ Re-match N` (only while slots are stale) · `auto-match on/off` · `↓ Export` (floating panel) · `✦ Generate` · `↯ Pulse Rack` · `↯ Throw` (floating panel)
 
 The π home link at the far left empties the rack — it navigates to a bare `/`, and the reconciler unloads every slot while an effect clears the session label. A separate `Clear` button did exactly this and was removed as a duplicate.
 
@@ -217,7 +220,8 @@ The π home link at the far left empties the rack — it navigates to a bare `/`
 - Knob row 1 (timing + pitch): Pitch (+ `Link`) · Speed (+ `master: on/off`) · Stretch · Phase (`0 1/8 1/4 1/3 3/8 1/2 2/3 3/4`)
 - Knob row 2 (level + tone): Gain · Reverb · Decay · Delay · D.Time · D.Feedbk · Bass · Grit · Phaser · Chorus
 - Waveform with loop region handles
-- Footer: Play/Pause · Rewind · Throw · Chop · Screw · Reset / Presets (name · 💾 · [spacer] · ✕)
+- Footer: Play/Pause · Rewind · Throw · Chop · `↯ Pulse` · Screw · Reset / Presets (name · 💾 · [spacer] · ✕)
+- Pulse lane (only on slots with a pattern, under the waveform): Euclidean hit count · rotate ◀▶ · steps/bar · step cells (click toggles, alt-click switches hit/gate) · Bed · Tail
 
 `S.Echo` and `B.Knob` are commented out in `SlotStrip.tsx` — the effects still run, only the knobs are hidden. `+ GENRE` was removed from the transport.
 
@@ -232,15 +236,15 @@ The π home link at the far left empties the rack — it navigates to a bare `/`
 
 Slot IDs are UUIDs generated at runtime, not derived from trackId+stemName. Parser: token with colon = stem slot; bare token = full track. Full track audio loaded from `/api/audio/{trackId}` (shared cache with single/mix pages).
 
-## Conjure (was Random)
+## Generate (was Conjure, before that Random)
 
 Two halves, deliberately separate. **Picking** runs on cached metadata only
-(`getAllTrackMeta` → `buildConjureSlots`), because a library-wide search cannot decode
+(`getAllTrackMeta` → `buildGenerateSlots`), because a library-wide search cannot decode
 hundreds of stems; it scores key distance and stretch cost with Suggest's own helpers so the
 pick and the ranking that follows cannot disagree, and takes one drums, one bass and one of
 vocals/other from three different records. **Setup** waits for the decode (an effect on
 `entries`, not an await — the slots load in the URL reconciler) and then goes through
-`handleComputeSuggestions` + `handlePickSuggestion(0)`, so a conjured rack lands in exactly
+`handleComputeSuggestions` + `handlePickSuggestion(0)`, so a generated rack lands in exactly
 the state a hand-picked suggestion does: same undo snapshot, same note, and the panel can
 step through the rest of the ranking.
 
@@ -525,6 +529,66 @@ Traps that have each actually bitten:
     default, and the button says `no anchor` instead of a BPM, because a clock at 120 while
     the rack plays at 73 is the kind of thing you notice an hour later.
 
+39. **A pulse is a pattern, not a gesture — and both schedulers plan it through one
+    helper** — `planPulseStep` in `pulse.ts`. Pulse mode re-attacks a slot on the anchor's
+    grid so a sustained stem becomes a rhythmic part: a **hit** step fires a slice into one
+    of eight pooled voices (Chop's mechanism, sequenced), a **gate** step opens the slot's
+    own playhead, which is a tremolo and only sounds percussive on material that already has
+    attacks under the steps. Unlike Chop and Throw it is stored data, so it persists,
+    restores **and renders** — `renderMulti` schedules the same notes from the same planner,
+    because two surfaces deriving one note's time, level and slice independently is how
+    every bug in this area started.
+
+    **Steps are heard time, slices are file time.** A step is an event in the room, like a
+    delay (`gridBpm`); a slice is a buffer offset, like Phase (`rawGridBpm` via
+    `phaseBarSec`). Confusing them is wrong by exactly the playback-rate factor and passes
+    every per-function test — the fourth time this file has had to say so.
+
+    **One floor, not two dials.** `bedLevel` is the main player's level under the hits AND
+    the level a gate step closes to; they are the same node and the same question. It
+    reaches the chop crossfade as `slot.mainLevel`, or ending a chop on a pulsing slot would
+    return the main player to unity and wipe the bed.
+
+    **Chop wins.** Holding Chop releases the voices and stops scheduling; the release clears
+    `pulseNextStep` so the pattern rejoins on the grid rather than at the step it was
+    interrupted on. Same reason `swapBuffer` forces a buffer re-point on the voices: it
+    replaces the main player's buffer on every re-match and knows nothing about theirs.
+
+    **Speed is `rateMul`, not the grid.** `stepsPerBar` (8–64) chooses the division hits can
+    land on; changing it re-spreads the same hit count, so it sounds identical and read as a
+    dead control. `rateMul` (÷4 → ×8) divides the step itself through `stepFileSeconds`, in
+    the file and heard domains at once — divide only the heard one and the figure skips,
+    because its slices still advance at the old speed. The voice bus trim is not fixed
+    either: `busTrimFor` divides by the square root of the voices expected to overlap, so a
+    64-hits-a-second blur does not drive the slot's reverb into distortion while an x1
+    pattern stays at full level.
+
+    **Jitter is a seeded hash** (`stepJitter`), never `Math.random()` — the live scheduler
+    and the render visit the same steps in different orders, and re-rolled randomness makes
+    an export differ from what was heard (invariant 2).
+
+    **Patterns are copies.** "One figure rotated per voice" is what `handlePulsify` does,
+    not a shared structure: nothing to sync, nothing orphaned when a slot is removed, every
+    slot's figure still editable on its own. The rotation is spread across the pattern
+    (`n / slots`), because the same figure a sixteenth apart is a flam, not three parts.
+
+    **`↯ Pulse Rack` is its own pipeline, not Generate plus cleanup** — `buildPulseSlots`
+    picks from drumless shapes (the rhythm comes from re-attacking pitched material; a drum
+    stem replaces that pulse rather than reinforcing it) and ranks on `transientDensity`
+    (`loopSnap.ts`, cached per stem as `stemTransients`), because a pattern on a stem with no
+    attacks is a tremolo on a drone. It then runs Suggest for loops, relations and both
+    anchors — a pattern over a four-minute region is a wash with holes in it — and writes its
+    voicing LAST: grit and bass boost to 0, chain gain to unity, slot gain capped at 0dB,
+    reverb to ≤1.6s/18%, one EQ band per voice. Every one of those is a thing Generate's
+    screw pass does in the opposite direction, which is why chaining the two meant undoing
+    most of the first. Voices are trimmed by `PULSE_BUS_TRIM` because hits sum on top of a
+    bed that never stops — untrimmed, the slot's own reverb is driven far harder than
+    straight playback and the tail distorts.
+
+    Spec and the decisions behind it: `docs/pulse-mode.md`. Built: hit + gate, pool, Euclid,
+    rotation, bed, onset snapping, band split, export, the drumless picker and transient
+    scoring. Not yet: figure mode, per-step degrees, unequal cells, drift, staggered entry.
+
 ## Known gotchas
 
 - `yt-dlp` on PATH; Rosetta: `arch -arm64 brew install yt-dlp`.
@@ -542,7 +606,7 @@ Traps that have each actually bitten:
 - **Named session load vs. per-slot autosave**: two separate systems. `pendingSessionSlotsRef` in `MultiPage.tsx` stages session slot data before navigation so the URL reconciler reads from the session snapshot, not per-slot autosave. `isReference` is stored in named sessions only, not per-slot autosave.
 - **Throw reverb decay changes require `reverb.generate()`** — debounced 300ms in `multiEngine.setThrowSettings`.
 - **youtu.be short-link parsing**: `extractVideoId()` in `SlotPicker.tsx` handles both `youtube.com/watch?v=ID` and `youtu.be/ID` formats.
-- **Viability map**: `viabilityMapRef` in `MultiPage` tracks `"trackId:stemName" → boolean` for whether a stem has meaningful audio (via `computeStemViability`). Used by `buildConjureSlots` to skip dead stems. Populated lazily as stems load — absence means uncached (included), `false` means explicitly non-viable (skipped).
+- **Viability map**: `viabilityMapRef` in `MultiPage` tracks `"trackId:stemName" → boolean` for whether a stem has meaningful audio (via `computeStemViability`). Used by `buildGenerateSlots` to skip dead stems. Populated lazily as stems load — absence means uncached (included), `false` means explicitly non-viable (skipped).
 - **`SlotStrip.update()` vs `onChange()`**: always call the local `update()` function (engine + state + persist) not `onChange()` directly (state only) when changing slot properties from within SlotStrip.
 - **`rawContext.createConvolver()` required in offline context**: always use `Tone.getContext().rawContext.createConvolver()`, not `Tone.getContext().createConvolver()`. The latter delegates silently in the live context but breaks in `Tone.Offline()`, so spring reverb drops from exports. See `multiChain.ts`.
 - **Tone.js context config is module-level in `multiEngine.ts`**: `Tone.setContext(new Tone.Context({ latencyHint: "playback", lookAhead: 0.3, updateInterval: 0.08 }))` runs before any imports that create nodes. Do not move it or duplicate it — must stay at the very top of that file.

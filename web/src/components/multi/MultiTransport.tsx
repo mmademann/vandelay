@@ -218,8 +218,9 @@ interface Props {
   autoRelock: boolean;
   onToggleAutoRelock: () => void;
   tempoAnchorId: string | null;
-  onRandomSession: () => void;
-  randomDisabled: boolean;
+  onGenerate: () => void;
+  onPulsify: () => void;
+  generateDisabled: boolean;
 }
 
 function buildExportFilename(activeSessionName: string | null, slotTitles: string[]): string {
@@ -230,7 +231,7 @@ function buildExportFilename(activeSessionName: string | null, slotTitles: strin
   return `${unique.slice(0, 2).join(" × ")} +${unique.length - 2}`;
 }
 
-export function MultiTransport({ masterSettings, slotCount, referenceSlotId, activeSessionName, slotTitles, getSlotsAndBuffers, onStopAll, onPlayAll, onRewindAll, onThrowSettingsChange, chopSettings, onChopSettingsChange, synthPanel, onToggleSynthPanel, onMasterSpeedChange, throwPresets, onSaveThrowPreset, onDeleteThrowPreset, onApplyThrowPreset, isPlaying, onMatchAll, onTempoMatchAll, onLockAll, onComputeSuggestions, onPickSuggestion, suggestions, suggestIndex, onUndoSuggest, onBackfill, backfillNote, suggestNote, suggestKeepLoops, onToggleKeepLoops, versions, onSaveVersion, onRestoreVersion, onDeleteVersion, slotsLoading, staleTempoCount, matchStatus, onRelockStale, autoRelock, onToggleAutoRelock, tempoAnchorId, onRandomSession, randomDisabled }: Props) {
+export function MultiTransport({ masterSettings, slotCount, referenceSlotId, activeSessionName, slotTitles, getSlotsAndBuffers, onStopAll, onPlayAll, onRewindAll, onThrowSettingsChange, chopSettings, onChopSettingsChange, synthPanel, onToggleSynthPanel, onMasterSpeedChange, throwPresets, onSaveThrowPreset, onDeleteThrowPreset, onApplyThrowPreset, isPlaying, onMatchAll, onTempoMatchAll, onLockAll, onComputeSuggestions, onPickSuggestion, suggestions, suggestIndex, onUndoSuggest, onBackfill, backfillNote, suggestNote, suggestKeepLoops, onToggleKeepLoops, versions, onSaveVersion, onRestoreVersion, onDeleteVersion, slotsLoading, staleTempoCount, matchStatus, onRelockStale, autoRelock, onToggleAutoRelock, tempoAnchorId, onGenerate, onPulsify, generateDisabled }: Props) {
   const [loopCount, setLoopCount] = useState(1);
   const [recording, setRecording] = useState(false);
   const [recElapsed, setRecElapsed] = useState(0);
@@ -513,6 +514,10 @@ export function MultiTransport({ masterSettings, slotCount, referenceSlotId, act
         masterLoopLength: loopLen,
         loopCount,
         phaseBarSec,
+        // Straight off the engine rather than re-analysed: the live scheduler snapped its
+        // slices to these exact times, and re-deriving them for the export is how the two
+        // would end up slicing from different places.
+        hits: new Map(slots.map((s) => [s.id, multiEngine.getHits(s.id) ?? []])),
         export: { format, quality },
       });
       if (blob.size < 44) throw new Error("Export produced an empty file.");
@@ -1144,7 +1149,7 @@ export function MultiTransport({ masterSettings, slotCount, referenceSlotId, act
         )}
 
         {/* Beside Suggest: both answer "decide this for me". Adjacent and not merged,
-            though — Conjure REPLACES the loaded rack and Suggest only re-dresses it, and
+            though — Generate REPLACES the loaded rack and Suggest only re-dresses it, and
             one control for both would hide a destructive action behind a harmless one.
             Was "Random", and the name was the honest description of what it did:
             shuffle the library and hope. Everything needed to do better was already
@@ -1153,12 +1158,25 @@ export function MultiTransport({ masterSettings, slotCount, referenceSlotId, act
             panel beside it uses, which chooses the loops, phases and tone. */}
         <button
           type="button"
-          onClick={onRandomSession}
-          disabled={randomDisabled}
+          onClick={onGenerate}
+          disabled={generateDisabled}
           className="shrink-0 rounded px-3 py-1.5 text-xs font-bold uppercase tracking-wide bg-muted/80 text-foreground/70 transition hover:text-foreground hover:bg-muted disabled:opacity-30"
           title="Build a rack from three stems that fit — picked on key and tempo, then loops, phase and tone chosen by Suggest, and keys and tempos matched"
         >
-          ✦ Conjure
+          ✦ Generate
+        </button>
+
+        {/* Beside Generate because both set up the whole rack at once. Not inside it: a
+            pulsed rack is a different kind of thing from a slowed one, and folding this
+            into Generate would mean every conjured rack came out pulsing. */}
+        <button
+          type="button"
+          onClick={onPulsify}
+          disabled={generateDisabled}
+          className="shrink-0 rounded px-3 py-1.5 text-xs font-bold uppercase tracking-wide bg-muted/80 text-foreground/70 transition hover:text-sky-300 hover:bg-muted disabled:opacity-30"
+          title="Pulse the rack — one figure, rotated so the voices interlock, each voice tilted into its own register. Also clears grit and bass boost and shortens the reverb on every slot, because a wash buries the attacks."
+        >
+          ↯ Pulse Rack
         </button>
 
         {/* Everything, in the one order that works: keys first, then tempos.
