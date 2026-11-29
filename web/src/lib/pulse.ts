@@ -673,9 +673,23 @@ export function planPulseStep(opts: {
    * is the point: at 0.05 steps a bar a voice takes twenty bars to move one step and a full
    * pattern length to come back to where it started.
    */
-  const drifted = pulse.drift !== 0
-    ? i * stepHeardSec * (1 + pulse.drift / pulse.stepsPerBar)
-    : i * stepHeardSec;
+  /**
+   * The walk WRAPS. Without that it grows forever and the pattern eventually breaks.
+   *
+   * Drift is a tempo ratio, so the displacement is proportional to how long the transport
+   * has been running: at 0.5 steps a bar that is 3%, which after an hour is nearly two
+   * minutes. Notes were being scheduled two minutes into the future — and with a negative
+   * drift, two minutes into the past, where every one of them clamped to `now` and the
+   * pattern collapsed into a buzz. Nobody would have found that in a five-minute test.
+   *
+   * Wrapping into one pattern length is also what the control actually promises: the voice
+   * slides out of alignment, comes all the way round, and starts again.
+   */
+  const patternSec = pulse.steps.length * stepHeardSec;
+  const walk = pulse.drift !== 0 && patternSec > 0
+    ? (((i * stepHeardSec * (pulse.drift / pulse.stepsPerBar)) % patternSec) + patternSec) % patternSec
+    : 0;
+  const drifted = i * stepHeardSec + walk;
 
   return {
     mode: step.mode,

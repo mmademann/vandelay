@@ -113,8 +113,9 @@ export function buildGenerateSlots(
   library: { id: string; title: string }[],
   metas: CachedTrackMeta[],
   viabilityMap: Map<string, boolean> = new Map(),
+  maxTrackSec?: number,
 ): GenerateSlot[] | null {
-  return buildSlots(library, metas, viabilityMap, ROLE_SHAPES);
+  return buildSlots(library, metas, viabilityMap, ROLE_SHAPES, false, maxTrackSec);
 }
 
 /**
@@ -141,8 +142,9 @@ export function buildPulseSlots(
   library: { id: string; title: string }[],
   metas: CachedTrackMeta[],
   viabilityMap: Map<string, boolean> = new Map(),
+  maxTrackSec?: number,
 ): GenerateSlot[] | null {
-  return buildSlots(library, metas, viabilityMap, PULSE_SHAPES, true);
+  return buildSlots(library, metas, viabilityMap, PULSE_SHAPES, true, maxTrackSec);
 }
 
 /**
@@ -159,6 +161,16 @@ function buildSlots(
   viabilityMap: Map<string, boolean>,
   shapes: StemName[][][],
   preferDense = false,
+  /**
+   * Longest track the picker may choose, in seconds. Undefined means no limit.
+   *
+   * A test hook, and the only one in this file. The headless driver presses these buttons
+   * on a real library, so a run's length is decided by whatever they happen to pick — an
+   * eight-minute track is eight minutes of fetch and decode before anything can be
+   * asserted. Capping the pool keeps a run near a minute without faking the path being
+   * tested: the picker still ranks and still chooses, just from the short end.
+   */
+  maxTrackSec?: number,
 ): GenerateSlot[] | null {
   if (library.length < 2) return null;
   const metaById = new Map(metas.map((m) => [m.id, m]));
@@ -171,6 +183,7 @@ function buildSlots(
     const out: Candidate[] = [];
     for (const id of inLibrary) {
       const meta = metaById.get(id);
+      if (maxTrackSec !== undefined && (metaById.get(id)?.duration ?? 0) > maxTrackSec) continue;
       for (const stemName of roles) {
         if (viabilityMap.get(`${id}:${stemName}`) === false) continue;
         if (meta?.stemViability?.[stemName] === false) continue;

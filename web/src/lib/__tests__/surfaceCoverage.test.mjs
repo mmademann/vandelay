@@ -18,6 +18,8 @@ import { fileURLToPath } from "node:url";
 
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const read = (p) => readFileSync(resolve(SRC, p), "utf8");
+/** The headless driver, which lives outside web/src — the only check that runs the app. */
+const readDriver = () => readFileSync(resolve(SRC, "../../.claude/skills/run/drive.mjs"), "utf8");
 
 let fails = 0, checks = 0;
 const ok = (n, c, d = "") => {
@@ -912,7 +914,7 @@ section("12r. Generate decides, it does not shuffle");
      + "not reinforce that pulse, it replaces it");
   ok("it reads cached metadata rather than decoding the library",
      /const metas = await getAllTrackMeta\(\);/.test(multiPage)
-       && /buildGenerateSlots\(stemsLibrary, metas, viabilityMapRef\.current\)/.test(multiPage),
+       && /buildGenerateSlots\(stemsLibrary, metas, viabilityMapRef\.current/.test(multiPage),
      "a library-wide search cannot decode hundreds of stems to find three");
   ok("the setup half waits for the decode, then goes through the normal Suggest path",
      /const want = pendingGenerateRef\.current;/.test(multiPage)
@@ -2688,9 +2690,10 @@ section("14. Pulse — a pattern is data, not a gesture");
 
   ok("Pulse Rack is its own pipeline, not Generate plus cleanup",
      /async function handlePulseRack\(\)/.test(multiPage)
-       && /buildPulseSlots\(stemsLibrary, metas, viabilityMapRef\.current\)/.test(multiPage)
+       && /buildPulseSlots\(stemsLibrary, metas, viabilityMapRef\.current/.test(multiPage)
        && /const want = pendingPulseRef\.current;/.test(multiPage)
        && /await handleComputeSuggestions\(\);\n        if \(suggestionsRef\.current\.length > 0\) await handlePickSuggestion\(0\);/.test(multiPage)
+       && /> MAX_PULSE_LOOP_SEC\) autoLoopSlot\(e\.slot\.id\);/.test(multiPage)
        && /pendingPulseRef = useRef<string\[\] \| null>/.test(multiPage),
      "a pattern over a four-minute region is a wash with holes in it, so SOMETHING has to "
      + "pick the loops: Suggest does, and the pulse voicing runs after it so the tone it "
@@ -2744,13 +2747,16 @@ section("14. Pulse — a pattern is data, not a gesture");
      + "a broken Play All, and the arrangement value never came close to paying for that");
 
   ok("voices slide and breathe rather than repeating exactly",
-     /const drifted = pulse\.drift !== 0/.test(pulse)
+     /const drifted = i \* stepHeardSec \+ walk;/.test(pulse)
+       && /% patternSec\) \+ patternSec\) % patternSec/.test(pulse)
        && /export function breatheLevel/.test(pulse)
        && /export const PULSE_CELL_BEATS/.test(pulse)
        && /function setCellBeats/.test(slotStrip)
        && /offsetBars: i \* 5/.test(multiPage),
      "a pattern on its own repeats exactly, forever. Drift accumulates with the bar count "
-     + "so the figure walks and comes back; odd cell lengths slide against each other with "
+     + "so the figure walks, and WRAPS into one pattern length so it comes back rather than "
+     + "growing forever — unwrapped it is a tempo ratio, so an hour at 3% schedules notes "
+     + "two minutes out, or two minutes into the past where they all clamp to now; odd cell lengths slide against each other with "
      + "no stretch and no pitch change, which the 3:4 tempo relation cannot do; the swell is "
      + "the long pulse those records are mostly made of. Entry delays are stored but NOT "
      + "honoured: at slowed tempos a bar is six seconds, so a staggered entry is a stem "
@@ -2774,6 +2780,12 @@ section("14. Pulse — a pattern is data, not a gesture");
      "a pattern is steps of the ANCHOR's bar, so one on an unmatched stem is a figure "
      + "counted in a bar that stem does not play — heard as the pulse being out of time, "
      + "fixable only by two other buttons nobody mentioned. Keys before tempos, as always");
+
+  ok("the driver presses Pulse Rack and exports the result",
+     /await attempt\("pulse"/.test(readDriver()) && /pulseRotations/.test(readDriver()),
+     "npm test never runs the app. A pattern that plays fine live and exports as a drone is "
+     + "the one failure that makes the feature pointless, and only a rendered file proves "
+     + "otherwise — so the pulse step runs before the export step on purpose");
 
   ok("the lane draws the pattern as it SOUNDS",
      /rotatedSteps\(slot\.pulse\.steps, slot\.pulse\.rotate\)/.test(slotStrip),

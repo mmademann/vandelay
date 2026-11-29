@@ -994,6 +994,11 @@ export function MultiPage() {
             id: slot.id,
             loopStart: Math.max(0, Math.min(srcStart, dur - 0.01)),
             loopEnd: Math.min(dur, srcEnd > 0 ? srcEnd : dur),
+            // Sanitised here too, not only on the per-slot path. A session is JSON written
+            // by an older build: a pattern saved before a field existed arrives without it,
+            // and `stepsPerBar / rateMul` with an undefined rate is a NaN step length, which
+            // silently schedules nothing. Invariant 3 is about exactly this.
+            pulse: sanitizePulse(pendingSlot.pulse),
           };
         } else {
           finalSlot = {
@@ -2102,7 +2107,7 @@ export function MultiPage() {
    */
   async function handleGenerate() {
     const metas = await getAllTrackMeta();
-    const slots = buildGenerateSlots(stemsLibrary, metas, viabilityMapRef.current);
+    const slots = buildGenerateSlots(stemsLibrary, metas, viabilityMapRef.current, maxTrackSec());
     if (!slots) { setSuggestNote("need more separated tracks"); setGenerateStage(null); return; }
     // A generated rack is not the previously loaded session, so drop the label.
     setActiveSessionName(null);
@@ -2625,7 +2630,17 @@ export function MultiPage() {
       })().then(settle, settle);
       await Promise.race([
         arrange,
-        new Promise((r) => setTimeout(r, 90000)),
+        /**
+         * Three minutes, not ninety seconds.
+         *
+         * The bound exists so a hung ranking cannot leave the overlay up forever, not to
+         * decide how long ranking is allowed to take — and on three long stems it genuinely
+         * needs more than ninety. When it overran, `arrangeDone` stayed false and the setup
+         * returned BEFORE the transpose and the final tone pass, so the rack came out with
+         * Suggest's uniform tone on every slot and nothing on screen to say why. The driver
+         * caught it as "every slot got the same tone (28%)", which is the signature.
+         */
+        new Promise((r) => setTimeout(r, 180000)),
       ]);
       if (!stillOurs()) return;
 
@@ -2684,6 +2699,22 @@ export function MultiPage() {
        * is a memo recomputed on render, so each pass needs a real frame to see the result of
        * the last one; three is enough to converge and bounded if it cannot.
        */
+      /**
+       * One line saying what this actually produced, read from FRESH state.
+       *
+       * Kept, not scratch. The headless driver has no way into the engine, so it was
+       * inferring outcomes from page text — and the page also prints track durations and
+       * other mm:ss values, so three rounds went into "bugs" that were the scraper reading
+       * the wrong element. A trace the app emits itself cannot be misread that way.
+       *
+       * Inside the updater because entriesRef is a render behind (invariant 17): the first
+       * version of this logged the values from BEFORE the pass it was reporting on.
+       */
+      setEntries((prev) => {
+        console.log("[generate] tone:",
+          prev.map((e) => Math.round((e.slot.effects.reverbWet ?? 0) * 100)).join(","));
+        return prev;
+      });
       for (let pass = 0; pass < 3; pass++) {
         await new Promise((r) => setTimeout(r, 60));
         if (!stillOurs() || staleTempoIdsRef.current.size === 0) break;
@@ -3036,10 +3067,23 @@ export function MultiPage() {
    * On a rack that already has slots it only writes the voicing and the patterns, so a rack
    * you picked by hand can be pulsed without being replaced.
    */
+  /**
+   * `?maxTrackSec=` — the longest track Generate and Pulse Rack may pick, for the driver.
+   *
+   * Nothing in the app sets it. It exists so a headless run is not at the mercy of which
+   * records the picker fancies: on this library that is the difference between a run of a
+   * minute and one of five, and the path being tested is identical either way.
+   */
+  function maxTrackSec(): number | undefined {
+    const raw = new URLSearchParams(window.location.search).get("maxTrackSec");
+    const n = raw ? Number(raw) : NaN;
+    return Number.isFinite(n) && n > 0 ? n : undefined;
+  }
+
   async function handlePulseRack() {
     if (entriesRef.current.length > 0) { applyPulseToRack(); return; }
     const metas = await getAllTrackMeta();
-    const slots = buildPulseSlots(stemsLibrary, metas, viabilityMapRef.current);
+    const slots = buildPulseSlots(stemsLibrary, metas, viabilityMapRef.current, maxTrackSec());
     if (!slots) { setSuggestNote("need more separated tracks"); return; }
     setActiveSessionName(null);
     // addSlot auto-joins a running session, and this replaces the rack — see handleGenerate.
@@ -3094,9 +3138,51 @@ export function MultiPage() {
       } catch (err) {
         console.error("[pulse] loop/match failed:", err);
       }
+      /**
+       * Anything still looping its whole file gets a loop of its own.
+       *
+       * Suggest picks loops, but only for a rack it could rank — and when it cannot (a stem
+       * whose tempo Essentia never read), the fallback path matches keys and tempos and
+       * says nothing about regions, so the slot keeps the whole-track loop it decoded with.
+       * A pattern over nine minutes of audio is not a figure. `autoLoopSlot` has the onset
+       * fallback that `bestLoop` lacks on its own, which is exactly the case that gets here.
+       *
+       * Found by the headless driver, which pressed the button on an empty rack and read
+       * back two loops of 9:04 and 4:04 — the live path nobody had tested, because pressing
+       * it over a rack that was already loaded takes the other branch entirely.
+       */
+      // Measured by LENGTH, not by "is it the whole file". The first version tested for a
+      // loop starting at zero and running to the end, which is what an untouched decode
+      // looks like — but Suggest's fallback hands back regions that start late and still run
+      // minutes, and those failed the test while being exactly the problem. Anything longer
+      // than a pattern can usefully sit over gets re-chosen.
+      /**
+       * Yield a frame FIRST. entriesRef is a render behind (invariant 17).
+       *
+       * Everything above ends in setEntries, and the ref only catches up when React
+       * re-renders — so reading it straight after the awaits gave the loop bounds as they
+       * were BEFORE Suggest wrote its own, and the check compared the wrong numbers. The
+       * slots that needed a shorter loop looked fine and were skipped, which is why the
+       * driver kept reading back loops of two and three minutes while this code claimed to
+       * cap them at forty seconds.
+       */
+      await new Promise((r) => requestAnimationFrame(() => r(null)));
+      for (const e of entriesRef.current) {
+        if (e.slot.loopEnd - e.slot.loopStart > MAX_PULSE_LOOP_SEC) autoLoopSlot(e.slot.id);
+      }
+      await new Promise((r) => setTimeout(r, 0));
+
       setGenerateStage("writing the patterns\u2026");
       await new Promise((r) => setTimeout(r, 0));
       applyPulseToRack();
+      await new Promise((r) => requestAnimationFrame(() => r(null)));
+      // Same reasoning as the generate trace above: the driver asserts on this rather than
+      // on page text, because a loop length and a track duration look identical in the DOM.
+      setEntries((prev) => {
+        console.log("[pulse] loops:",
+          prev.map((e) => (e.slot.loopEnd - e.slot.loopStart).toFixed(1)).join(","));
+        return prev;
+      });
       setGenerateStage(null);
     })().catch((err) => {
       console.error("[pulse] setup failed:", err);
@@ -3117,14 +3203,44 @@ export function MultiPage() {
    * `sourceBpm` rather than the cached BPM alone: bestLoop hands back the whole track when
    * it has no tempo, and Essentia often reads nothing on a freshly separated stem.
    */
+  /**
+   * The longest loop a pattern can usefully sit over, in seconds.
+   *
+   * Four bars at these tempos is fifteen to twenty-five seconds, so forty is generous and
+   * still well short of "this is just the track playing". Anything above it means no region
+   * was really chosen, whatever the numbers say.
+   */
+  const MAX_PULSE_LOOP_SEC = 40;
+
   function autoLoopSlot(id: string) {
     const e = entriesRef.current.find((x) => x.slot.id === id);
     if (!e?.sourceBuffer) return;
     const bpm = e.detectedBpm ?? sourceBpm(e.sourceBuffer);
     const loop = bestLoop(e.sourceBuffer, bpm);
     if (!(loop.end > loop.start)) return;
+    const dur = e.sourceBuffer.duration;
+    let { start, end } = loop;
+    /**
+     * A last-resort window when the detector gives up.
+     *
+     * `bestLoop` answers "no tempo" by returning the whole file, and `sourceBpm` reads
+     * nothing on the stems this feature likes most — a sustained pad or a sub bass has no
+     * onsets to autocorrelate. So the fallback came back as a five-minute "loop", and a
+     * pattern over five minutes of audio is a wash with holes in it. The driver found this
+     * on the empty-rack path, which nobody had pressed by hand.
+     *
+     * Twenty seconds from a third of the way in: past the intro, before the fade, and long
+     * enough that a figure over it still travels. Arbitrary, and that is the point — it is
+     * a region chosen badly rather than no region at all, and the loop handles are right
+     * there.
+     */
+    if (end - start > MAX_PULSE_LOOP_SEC) {
+      start = Math.min(dur * 0.33, Math.max(0, dur - 20));
+      end = Math.min(dur, start + 20);
+    }
+    if (!(end > start + 1)) return;
     const ratio = e.stretch || 1;
-    const patch = { loopStart: loop.start * ratio, loopEnd: loop.end * ratio };
+    const patch = { loopStart: start * ratio, loopEnd: end * ratio };
     multiEngine.updateSlot(e.slot.id, patch);
     setEntries((prev) =>
       prev.map((x) => (x.slot.id === id ? { ...x, slot: { ...x.slot, ...patch } } : x)),

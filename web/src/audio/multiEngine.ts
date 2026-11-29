@@ -490,6 +490,10 @@ class MultiEngine {
   }
 
   removeSlot(id: string): void {
+    // Removing the last pulsing slot leaves the scheduler ticking over an empty rack. It
+    // costs almost nothing, but a timer with no work is the kind of thing that survives
+    // into a session nobody is listening to.
+    queueMicrotask(() => this.stopPulseClockIfIdle());
     const slot = this.slots.get(id);
     if (!slot) return;
     if (slot.throwTimer) clearTimeout(slot.throwTimer);

@@ -82,6 +82,9 @@ export async function renderMulti(opts: RenderMultiOptions): Promise<Blob> {
   const tail = Math.min(
     Math.max(
       hasBigKnob ? 3 : 0,
+      // A pattern's last notes ring past the final loop pass by their own release. Without
+      // this the export cuts them mid-decay, which is audible as the file ending early.
+      ...activeSlots.map((s) => (s.pulse?.on ? s.pulse.release : 0)),
       ...activeSlots.map((s) => reverbExportTailSec(s.effects)),
     ),
     8,

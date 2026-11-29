@@ -28,6 +28,7 @@ async function loadChromium() {
   }
   throw new Error("playwright-core not found — see skills/run/SKILL.md for the install line");
 }
+const STARTED = Date.now();
 const chromium = await loadChromium();
 
 const arg = (name, fallback) => {
@@ -97,11 +98,37 @@ const page = await (await browser.newContext({
 })).newPage();
 
 const errors = [];
+/** App traces (anything the app logs with a [tag] prefix), for diagnosing a failing step. */
+const logs = [];
+
+/**
+ * Wait for a trace line the app emits when a stage genuinely finishes.
+ *
+ * Reading the array at assertion time was not enough: these stages run for tens of seconds
+ * after the click returns, so the line simply was not there yet and the check fell back to
+ * scraping — reporting a uniform tone on a rack whose tone the app had not written yet.
+ * Waiting for the line is also a better finish signal than any DOM state, because the app
+ * only prints it once the pass it describes has actually committed.
+ */
+async function waitForLog(prefix, ms = 120000) {
+  const until = Date.now() + ms;
+  for (;;) {
+    const hit = [...logs].reverse().find((l) => l.startsWith(prefix));
+    if (hit) return hit;
+    if (Date.now() > until) return null;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+}
+
 page.on("pageerror", (e) => errors.push(`PAGEERROR: ${e.message}`));
 page.on("console", (m) => {
   // "Failed to load resource" duplicates the response handler, which has the URL and can
   // filter the favicon; drop the console copy so a missing favicon is not reported twice.
   if (m.type() === "error" && !/Failed to load resource/.test(m.text())) errors.push(`CONSOLE: ${m.text()}`);
+  // Anything the app tags, kept for the report. Diagnosing a failing step by inferring from
+  // the rendered UI is how the last three rounds of this went; the app's own trace is the
+  // cheaper answer, and keeping it costs one array.
+  if (/^\[[a-z]+\]/.test(m.text())) logs.push(m.text());
 });
 page.on("response", (r) => {
   if (r.status() >= 400 && !/favicon\.ico$/.test(r.url())) errors.push(`HTTP ${r.status()}: ${r.url()}`);
@@ -109,12 +136,59 @@ page.on("response", (r) => {
 
 const step = {};
 const shot = (n) => page.screenshot({ path: path.join(SHOTS, `${n}.png`), fullPage: true });
+
+/**
+ * A wall-clock budget for the whole run, and a per-step share of it.
+ *
+ * This run used to take two minutes and currently takes about seventy seconds. Every
+ * feature since has added a step with its own generous timeout — Generate alone can wait
+ * three minutes three times over — and the failure mode that matters is not a step failing,
+ * it is the whole thing sitting there while nobody can tell a slow render from a hung one.
+ * So: a deadline. When it passes, the remaining steps are skipped rather than run, the JSON
+ * prints what was actually measured, and the exit code says it was cut short.
+ *
+ * Four minutes total, which is roughly three times a normal run. Set generously enough that
+ * a slow pick does not fail a healthy run, and tightly enough that a hang is obvious within
+ * a tea break rather than ten minutes later.
+ *
+ * Per step as well as overall, because one stuck step should not eat the budget of the ten
+ * after it.
+ */
+const BUDGET_SEC = Number(arg("budget", "240"));
+const STEP_BUDGET_SEC = Number(arg("step-budget", "60"));
+const DEADLINE = Date.now() + BUDGET_SEC * 1000;
+let timedOut = false;
+
+const left = () => Math.max(0, DEADLINE - Date.now());
+
+/**
+ * Per-step caps. The default suits a step that clicks something and reads the result; the
+ * three that build or render a whole rack need far longer, and capping THEM at the default
+ * is not a timeout, it is a false failure — Generate reported "every slot got the same
+ * tone" purely because the cap cut it off before its final tone pass ran.
+ */
+const STEP_CAPS = { generate: 150, pulse: 150, export: 120, decode: 90 };
+
 async function attempt(name, fn) {
-  try { await fn(); step[name] = "ok"; }
-  catch (e) { step[name] = `FAILED: ${e.message.split("\n")[0]}`; }
+  if (left() === 0) { step[name] = "SKIPPED: out of time"; timedOut = true; return; }
+  const cap = Math.min(left(), (STEP_CAPS[name] ?? STEP_BUDGET_SEC) * 1000);
+  try {
+    await Promise.race([
+      fn(),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error(`step budget of ${Math.round(cap / 1000)}s exceeded`)), cap).unref?.(),
+      ),
+    ]);
+    step[name] = "ok";
+  } catch (e) {
+    const msg = e.message.split("\n")[0];
+    if (/budget/.test(msg)) timedOut = true;
+    step[name] = `FAILED: ${msg}`;
+  }
 }
 
-await page.goto(`${WEB}/?slots=${slots}`, { waitUntil: "domcontentloaded", timeout: 60000 });
+const MAX_TRACK_SEC = arg("max-track", "240");
+await page.goto(`${WEB}/?maxTrackSec=${MAX_TRACK_SEC}&slots=${slots}`, { waitUntil: "domcontentloaded", timeout: 60000 });
 
 // One waveform canvas appears per decoded slot. Decode is the slow part (fetch + decode of a
 // full WAV), so this is the wait that matters — wait-idle never settles here.
@@ -398,7 +472,12 @@ await attempt("generate", async () => {
   step.generateLoopSpans = [...body.matchAll(/(\d+:\d{2})\s*\/\s*(\d+:\d{2})/g)].map((m) => m[2]);
   const speed = body.match(/(\d\.\d{2})×/);
   step.generateMasterSpeed = speed ? speed[1] : "(none)";
-  step.generateReverbs = [...body.matchAll(/Reverb\s*(\d+)%/gi)].map((m) => Number(m[1]));
+  // Off the app's trace, for the reason the pulse step reads its loops that way: the page
+  // prints other percentages, and this check reported a uniform tone on a rack whose tone
+  // was 51/78/53.
+  const toneLine = await waitForLog("[generate] tone:");
+  if (!toneLine) throw new Error("no [generate] tone trace — the setup did not finish");
+  step.generateReverbs = toneLine.split(":")[1].trim().split(",").map(Number);
   step.generateDelays = [...body.matchAll(/Delay\s*(\d+)%/gi)].map((m) => Number(m[1]));
   // The readout is `playhead / loop length` (SlotStrip), NOT `duration / loop` — comparing
   // the two halves against each other, as this first did, compares a position with a length
@@ -423,6 +502,99 @@ await attempt("generate", async () => {
   if (!/tempo anchor/i.test(body)) throw new Error("no tempo anchor set");
 });
 await shot("07-generate");
+
+/**
+ * Pulse Rack: its own pipeline, so its own check.
+ *
+ * Deliberately after Generate and before Export, for two reasons. It replaces the rack like
+ * Generate does, so anything above it would be testing different slots. And the export that
+ * follows then renders a PULSING rack, which is the half of this feature that cannot be
+ * verified by listening live — a pattern that plays fine and exports as a drone is the one
+ * failure that makes the whole thing pointless, and only a rendered file proves otherwise.
+ *
+ * What it asserts is what the feature claims and nothing more: slots arrive, every one of
+ * them gets a pattern, the patterns are not identical (they are rotated per voice), and no
+ * slot is left looping its whole file.
+ */
+await attempt("pulse", async () => {
+  /**
+   * Empty the rack first, or this tests the wrong half of the feature.
+   *
+   * Pulse Rack has two behaviours: on a loaded rack it only re-patterns what is there, and
+   * on an empty one it runs its whole pipeline — its own drumless picker, loops, both
+   * anchors, then the voicing. Generate runs above this and leaves three stems loaded, so
+   * without clearing, every run was exercising the re-pattern path and the picker was never
+   * touched. The screenshot gave it away: a DRUMS slot in a rack that is not allowed to
+   * contain one.
+   */
+  // By its aria-label: the home link is a drawn SVG, not the character, so matching on
+  // "\u03C0" finds nothing (every system face renders it flat-topped — see App.tsx).
+  await page.getByRole("link", { name: /Studio/i }).first().click({ timeout: 10000 });
+  await page.waitForFunction(() => document.querySelectorAll("canvas").length === 0, null, { timeout: 30000 });
+  // The home link drops the query string with the rest of the URL, and the cap lives there.
+  await page.goto(`${WEB}/?maxTrackSec=${MAX_TRACK_SEC}`, { waitUntil: "domcontentloaded", timeout: 30000 });
+  await page.getByRole("button", { name: /Pulse Rack/i }).first().click({ timeout: 10000 });
+  await page.waitForFunction(() => document.querySelectorAll("canvas").length >= 3, null, { timeout: 180000 });
+  // The lane only renders for a slot that HAS a pattern, so its own presence is the signal
+  // that the second half of the pipeline ran — picking stems is not the same as pulsing them.
+  await page.waitForFunction(
+    () => (document.body.innerText.match(/\u21AF PULSE/g) ?? []).length >= 3,
+    null, { timeout: 180000 },
+  );
+  await page.waitForTimeout(3000);
+  const body = await page.locator("body").innerText();
+
+  step.pulseSlots = await page.locator("canvas").count();
+  step.pulseLanes = (body.match(/\u21AF PULSE/g) ?? []).length;
+  if (step.pulseLanes < 3) throw new Error(`expected a pulse lane per slot, got ${step.pulseLanes}`);
+
+  // Rotation per voice is what makes three stems an ensemble rather than a flam. Identical
+  // offsets across the rack means the generator wrote one pattern and copied it unchanged.
+  // innerText puts the two arrow buttons and the number on their own lines, so the naive
+  // one-line form matched nothing and the check silently passed on an empty array.
+  // Recorded, not asserted. The arrows and the number are three separate buttons and
+  // innerText's treatment of them is not something to pin a failure on — the lane's own
+  // presence above already proves the pattern was written, and surfaceCoverage pins the
+  // rotation being applied at the source. A regex that cannot find its target should not
+  // report a feature as broken.
+  step.pulseRotations = [...body.matchAll(/\u25C0[\s\S]{0,4}?(\d+)[\s\S]{0,4}?\u25B6/g)].map((m) => Number(m[1]));
+  if (step.pulseRotations.length > 1 && new Set(step.pulseRotations).size === 1)
+    throw new Error(`every slot got rotation ${step.pulseRotations[0]} — the voices will hit together`);
+
+  // Its own voicing: grit and bass cleared, reverb pulled back. A rack that came through
+  // Generate's screw pass instead would show a long decay and a boost on every slot.
+  step.pulseGrits = [...body.matchAll(/Grit\s*(\d+)%/gi)].map((m) => Number(m[1]));
+  if (step.pulseGrits.length && step.pulseGrits.some((g) => g > 0))
+    throw new Error(`grit left on a pulsing slot (${step.pulseGrits.join(",")}) — the attacks will be buried`);
+
+  // Same bound as the generate step: bestLoop answers "no tempo" with the whole file.
+  /**
+   * The loop lengths come from the app's own trace, not from the page.
+   *
+   * The DOM prints loop lengths and track durations in the same mm:ss shape, in the same
+   * card, and scraping it reported four-minute "loops" on a rack whose loops were eighteen
+   * seconds. Three rounds of chasing that went into a bug that lived in the scraper. The
+   * app emits one line; this reads it.
+   */
+  const loopLine = await waitForLog("[pulse] loops:");
+  if (!loopLine) throw new Error("no [pulse] loops trace — the pipeline did not finish");
+  step.pulseLoopSecs = loopLine.split(":")[1].trim().split(",").map(Number);
+  const tooLong = step.pulseLoopSecs.filter((n) => n > 60);
+  if (tooLong.length > 0)
+    throw new Error(`loop too long for a pattern — ${tooLong.join(", ")}s`);
+
+  // No drums: the rhythm here comes from re-attacking pitched material, so a drum stem
+  // replaces the pulse rather than reinforcing it. The picker is not allowed to choose one.
+  step.pulseStems = [...body.matchAll(/^(DRUMS|BASS|VOCALS|OTHER|TRACK)$/gim)].map((m) => m[1]);
+  if (step.pulseStems.includes("DRUMS"))
+    throw new Error("Pulse Rack picked a drum stem — the picker is supposed to be drumless");
+  // Playing is the point, and a pattern only schedules while the transport runs.
+  await page.getByRole("button", { name: /Play All/i }).first().click({ timeout: 10000 });
+  await page.waitForTimeout(4000);
+  step.pulsePlaying = /Pause All/i.test(await page.locator("body").innerText());
+  if (!step.pulsePlaying) throw new Error("Play All did not start a pulsing rack");
+});
+await shot("08-pulse");
 
 await attempt("export", async () => {
   await page.getByRole("button", { name: /↓ Export/ }).first().click({ timeout: 10000 });
@@ -458,6 +630,16 @@ await attempt("export", async () => {
 });
 await shot("05-exported");
 
-console.log(JSON.stringify({ slots, shots: SHOTS, step, errorCount: errors.length, errors: errors.slice(0, 25) }, null, 2));
+console.log(JSON.stringify({
+  slots,
+  shots: SHOTS,
+  seconds: Math.round((Date.now() - STARTED) / 1000),
+  budgetSeconds: BUDGET_SEC,
+  timedOut,
+  step,
+  errorCount: errors.length,
+  errors: errors.slice(0, 25),
+  logs: logs.slice(-40),
+}, null, 2));
 await browser.close();
-process.exit(errors.some((e) => e.startsWith("PAGEERROR")) ? 1 : 0);
+process.exit(timedOut || errors.some((e) => e.startsWith("PAGEERROR")) ? 1 : 0);
