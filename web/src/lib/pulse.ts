@@ -132,8 +132,13 @@ export const PULSE_RATES = [0.25, 0.5, 1, 2, 4, 8];
  * tempo relation it costs no stretch and no pitch change, because nothing is being
  * resampled. Both loops play at their natural speed and simply disagree about where the bar
  * ends.
+ *
+ * Beats, not bars, so 4 is one bar and 64 is sixteen. The long end matters as much as the
+ * odd one: a sixteen-bar loop is long enough that you hear the SOURCE develop — a chord
+ * change, a phrase — under a figure that repeats every bar, which is the difference between
+ * a loop and a piece of music. The short end is where the phasing lives.
  */
-export const PULSE_CELL_BEATS = [2, 3, 4, 5, 6, 7, 8];
+export const PULSE_CELL_BEATS = [2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64];
 
 /** Rack-level defaults a newly pulsified slot starts from. */
 export interface PulseDefaults {
@@ -342,7 +347,7 @@ export function makePulse(opts: Partial<PulseDefaults> & Partial<PulseSettings> 
  * Seeded off the pattern, so pressing it twice on the same figure gives the same answer and
  * an export matches what was heard.
  */
-export function makeFigure(pulse: PulseSettings, hitCount = 4): PulseSettings {
+export function makeFigure(pulse: PulseSettings, hitCount = 5): PulseSettings {
   const n = pulse.steps.length;
   if (n === 0) return pulse;
   const pool = Math.max(1, Math.min(n, hitCount));
@@ -354,7 +359,16 @@ export function makeFigure(pulse: PulseSettings, hitCount = 4): PulseSettings {
       // A small set of slices reused across the bar, not a different one per step: a figure
       // is a few notes in an order, and sixteen unrelated slices is a shuffle.
       const pick = Math.abs(Math.round(stepJitter(pulse.seed, i, 3) * pool)) % pool;
-      return { ...st, sliceStep: Math.floor((pick * n) / pool) };
+      /**
+       * Each note sounds for several steps, not one.
+       *
+       * A step at x4 is about thirty milliseconds of tape. Playing one step's worth per
+       * note turns "the same material in another order" into a stutter of fragments too
+       * short to be notes — which is exactly how it came out. Four steps is long enough to
+       * hear WHAT was picked, and the pattern's own spacing still decides when the next
+       * note lands, so this lengthens the notes without making them any denser.
+       */
+      return { ...st, sliceStep: Math.floor((pick * n) / pool), lengthSteps: 4 };
     }),
   };
 }
@@ -372,7 +386,10 @@ export function makeMelody(pulse: PulseSettings, spread = 4): PulseSettings {
     ...pulse,
     steps: pulse.steps.map((st, i) => {
       if (!st.on) return st;
-      const d = Math.round(stepJitter(pulse.seed, i, 11) * spread);
+      // Weighted toward the lower indices, which are the unison and the octaves: a figure
+      // where every note is transposed is not a melody, it is a different track.
+      const r = Math.abs(stepJitter(pulse.seed, i, 11));
+      const d = Math.floor(Math.pow(r, 1.6) * Math.min(spread, 7));
       return { ...st, degree: d };
     }),
   };
@@ -494,20 +511,28 @@ export function bandTiltFor(voiceIndex: number): { eqLow: number; eqMid: number;
 }
 
 /**
- * Semitone offset for a step's scale degree, in the key of `tonicSemitone`.
+ * Semitone offset for a step's degree.
  *
- * Degrees, not notes — the same reason the hardware sequencer stores them that way
- * (invariant 38): one figure follows the key anchor wherever it goes, and no step can be a
- * wrong note. Minor-third scale so it works under both a major and a minor reference; the
- * degree is an index into it, negative for below the root.
+ * Octaves, fifths and fourths only — NOT a scale.
+ *
+ * A scale works when you are playing single notes, which is what the hardware sequencer
+ * does (invariant 38) and why it stores degrees. These are slices of a finished record:
+ * whatever is in them is already a chord in the track's key, and moving a chord by a scale
+ * step moves it to a different chord — a C major slice up three semitones is E flat major,
+ * which is out of key against every other stem and against the slices either side of it.
+ * That is why the first version sounded dissonant on everything.
+ *
+ * An octave is always safe because it is the same pitch class. A fifth up and a fourth down
+ * are the same interval in opposite directions, and both land on scale tones for major and
+ * minor alike — they are what a dub producer reaches for when pitching a stab, for the same
+ * reason.
  */
-const MINOR_PENT = [0, 3, 5, 7, 10];
+const DEGREE_SHIFTS = [0, 12, -12, 7, -5, 24, -24];
 
 export function degreeSemitones(degree: number): number {
-  const n = MINOR_PENT.length;
-  const oct = Math.floor(degree / n);
-  const idx = ((degree % n) + n) % n;
-  return MINOR_PENT[idx] + oct * 12;
+  const n = DEGREE_SHIFTS.length;
+  const idx = ((Math.round(degree) % n) + n) % n;
+  return DEGREE_SHIFTS[idx];
 }
 
 /**
@@ -522,7 +547,15 @@ export function breatheLevel(pulse: PulseSettings, i: number): number {
   if (!b || !(b.bars > 0) || b.depth <= 0) return 1;
   const bars = i / pulse.stepsPerBar + b.offsetBars;
   const phase = (((bars / b.bars) % 1) + 1) % 1;
-  const swell = 0.5 - 0.5 * Math.cos(phase * Math.PI * 2);
+  /**
+   * Starts at the TOP of the swell, not the bottom.
+   *
+   * A cosine that begins at its trough means a stem with a swell on it fades in from near
+   * silence every time the transport starts — which, on a rack where the bed is at zero and
+   * all you hear is the pattern, reads as Play All not working. Starting full and breathing
+   * downward is the same shape and the same effect, and it begins when you press play.
+   */
+  const swell = 0.5 + 0.5 * Math.cos(phase * Math.PI * 2);
   return 1 - b.depth + b.depth * swell;
 }
 
@@ -574,7 +607,15 @@ export function planPulseStep(opts: {
   if (!(loopDur > 0)) return null;
 
   const bar = Math.floor(i / pulse.stepsPerBar);
-  if (bar < pulse.enterAtBar) return null;
+  /**
+   * Entry delays are not honoured. Play All means play, now.
+   *
+   * `enterAtBar` is still stored, because a pattern saved with one must not lose it, but
+   * nothing acts on it: a stem silent for twenty seconds after the transport starts is
+   * indistinguishable from a broken Play All, and at these tempos — a bar is six seconds at
+   * 0.68 master speed — even one bar is long enough to read that way. The arrangement value
+   * never came close to paying for that.
+   */
   const step = stepAt(pulse, i, bar);
   if (!step?.on) return null;
 
@@ -584,10 +625,19 @@ export function planPulseStep(opts: {
   const timing = pulse.jitter > 0 ? stepJitter(pulse.seed, i) * pulse.jitter * stepHeardSec * 0.12 : 0;
   const levelJit = pulse.jitter > 0 ? 1 + stepJitter(pulse.seed, i, 7) * pulse.jitter * 0.25 : 1;
 
+  /**
+   * `figure` rearranges WITHIN the bar; the bar itself still travels through the loop.
+   *
+   * Without the bar offset the picked slices are absolute positions, so the pattern sits on
+   * the same four fragments of the loop forever and the source never develops — the one
+   * thing that makes a loop sound like a loop. Adding the bar keeps the rearrangement and
+   * lets the window move at the same rate straight playback moves, so a chord change under
+   * the figure still arrives.
+   */
   const idx = pulse.sliceSource === "fixed"
     ? pulse.fixedSliceStep
     : pulse.sliceSource === "figure"
-      ? (step.sliceStep ?? i)
+      ? (step.sliceStep ?? i % pulse.stepsPerBar) + bar * pulse.stepsPerBar
       : i;
 
   const raw = phaseOffset + idx * stepFileSec;

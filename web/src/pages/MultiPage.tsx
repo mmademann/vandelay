@@ -59,7 +59,7 @@ import { getAllTrackMeta, getTrackMeta, putTrackMeta } from "../lib/trackMetaCac
 import { analyzeAudio, analyzeRegion, rootSemitone, preloadEssentia } from "../lib/audioAnalysis";
 import { stretchBuffer } from "../audio/stretchBuffer";
 import { estimateBpm, quantizeToGrid, autoTempoRelation, stretchForRelation, isGridSafeRelation, lockingDelays, snapDelayToTempo, transientDensity } from "../lib/loopSnap";
-import { computeAutoGain, computeStemViability } from "../lib/autoGain";
+import { computeStemViability } from "../lib/autoGain";
 import { backfillLibraryAnalysis } from "../lib/analyzeLibrary";
 import { buildGenerateSlots, buildPulseSlots } from "../lib/generateSlots";
 import { SlotStrip } from "../components/multi/SlotStrip";
@@ -1003,7 +1003,17 @@ export function MultiPage() {
             speed: saved?.speed ?? slot.speed,
             pitch: saved?.pitch ?? slot.pitch,
             linkPitch: saved?.linkPitch ?? slot.linkPitch,
-            gain: saved?.gain ?? computeAutoGain(buffer),
+            /**
+             * A new stem loads at unity, not at a gain somebody guessed for it.
+             *
+             * computeAutoGain measured the buffer and set a level per slot. It is defensible
+             * on paper and it was wrong in use: every stem arrived at a different number
+             * nobody chose, a rack never matched what the knobs said twice running, and once
+             * patterns were involved — where level is the difference between a pulse and a
+             * wash — an invisible per-stem offset was something to undo before anything else
+             * could be judged.
+             */
+            gain: saved?.gain ?? 0,
             muted: saved?.muted ?? slot.muted,
             soloed: saved?.soloed ?? slot.soloed,
             effects: saved?.effects ?? sanitizeEffects({ ...DRY_EFFECTS }),
@@ -2929,16 +2939,19 @@ export function MultiPage() {
     const spread = Math.max(1, Math.floor(d.n / Math.max(1, list.length)));
     list.forEach((e, i) => {
       /**
-       * Staggered entries and offset swells, so the rack arrives rather than switching on.
+       * Offset swells, but NO staggered entry.
        *
-       * Voices coming in one at a time over the first bars is the Reich canon form, and it
-       * is one number per slot. The swell offset is spread the same way — three voices all
-       * breathing in time is one voice getting louder, which is not the effect.
+       * Entries one bar apart are the Reich canon form and they are still available per
+       * slot — but this rack runs at slowed tempos, where a bar is six seconds or more, so
+       * "enter at bar 4" is a stem that sits silent for half a minute after every Play All
+       * and every rewind. That reads as the transport being broken, not as an arrangement.
+       *
+       * The swell offset stays: three voices breathing in time is one voice getting louder,
+       * which is not the effect.
        */
       const pulse = makePulse({
         ...d,
         rotate: i * spread,
-        enterAtBar: i * 2,
         breathe: { bars: 16 + i * 4, depth: 0.55, offsetBars: i * 5 },
       });
       const tilt = bandTiltFor(i);
@@ -2980,10 +2993,10 @@ export function MultiPage() {
         delayFeedback: Math.min(e.slot.effects.delayFeedback, 0.18),
         delayWet: Math.min(e.slot.effects.delayWet, 0.2),
       };
-      // Never boosted. computeAutoGain and the screw pass both push this up, and a boosted
+      // Never boosted. The screw pass pushes this up, and a boosted
       // slot under a pattern that is already adding hits on top of a bed is what distorted.
       // Capped rather than reset, so a genuinely quiet stem keeps its cut.
-      const gain = Math.min(e.slot.gain, 0);
+      const gain = Math.min(e.slot.gain, 6);
       multiEngine.updateSlot(e.slot.id, { pulse, effects, gain });
       setEntries((prev) =>
         prev.map((x) => {
@@ -3091,6 +3104,32 @@ export function MultiPage() {
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entries]);
+
+
+  /**
+   * Choose a loop for ONE slot, the way Suggest chooses them for the whole rack.
+   *
+   * The per-slot Pulse button needs this: a stem added by hand arrives looping its entire
+   * file, and a pattern over four minutes of audio is not a figure, it is a wash with holes
+   * in it. Suggest would fix it, but Suggest rewrites the whole rack, which is exactly what
+   * someone adding one stem to a finished rack does not want.
+   *
+   * `sourceBpm` rather than the cached BPM alone: bestLoop hands back the whole track when
+   * it has no tempo, and Essentia often reads nothing on a freshly separated stem.
+   */
+  function autoLoopSlot(id: string) {
+    const e = entriesRef.current.find((x) => x.slot.id === id);
+    if (!e?.sourceBuffer) return;
+    const bpm = e.detectedBpm ?? sourceBpm(e.sourceBuffer);
+    const loop = bestLoop(e.sourceBuffer, bpm);
+    if (!(loop.end > loop.start)) return;
+    const ratio = e.stretch || 1;
+    const patch = { loopStart: loop.start * ratio, loopEnd: loop.end * ratio };
+    multiEngine.updateSlot(e.slot.id, patch);
+    setEntries((prev) =>
+      prev.map((x) => (x.slot.id === id ? { ...x, slot: { ...x.slot, ...patch } } : x)),
+    );
+  }
 
   /** Apply one proposal by index, snapshotting the user's own rack the first time. */
   async function handlePickSuggestion(i: number) {
@@ -3792,6 +3831,7 @@ export function MultiPage() {
               onTempoRelationChange={(rel) => { void handleTempoRelationChange(entry.slot.id, rel); }}
               isTempoAnchor={isTempoAnchor}
               hasTempoAnchor={hasTempoAnchor}
+              onAutoLoop={() => autoLoopSlot(entry.slot.id)}
               onSetTempoAnchor={() => handleSetTempoAnchor(entry.slot.id)}
               onTakeTempoAnchor={() => handleTakeTempoAnchor(entry.slot.id)}
               onTempoMatch={() => {

@@ -1120,7 +1120,7 @@ class MultiEngine {
 
   private stopPulseClockIfIdle(): void {
     if (!this.pulseTimer) return;
-    if (this.isPulsing() && this.running) return;
+    if (this.isPulsing() && this.isRunning()) return;
     clearInterval(this.pulseTimer);
     this.pulseTimer = null;
   }
@@ -1155,7 +1155,10 @@ class MultiEngine {
   }
 
   private pulseTick(): void {
-    if (!this.running || this._disposed) return;
+    // Not gated on `this.running`: that flag means Play All, and a single slot started on
+    // its own is just as playing. Gating on it here is why an individual stem's Play button
+    // did nothing in pulse mode — the audio started and the pattern never did.
+    if (this._disposed) return;
     const now = Tone.now();
     const horizon = now + MultiEngine.PULSE_HORIZON;
     for (const slot of this.slots.values()) {
@@ -1413,6 +1416,10 @@ class MultiEngine {
     const peer = this.matchingLoopPosition(slot);
     slot.startOffset =
       peer ?? Math.max(slot.loopStart, Math.min(slot.loopEnd - 0.01, slot.startOffset));
+    // Rejoin the pattern on the rack's grid, the same way the audio rejoins in phase above.
+    // Resuming at the step it was paused on would put the figure wherever the pause
+    // happened to land, which is the one thing a shared downbeat exists to prevent.
+    slot.pulseNextStep = undefined;
     const t = Tone.now() + 0.05;
     const anySoloed = Array.from(this.slots.values()).some((s) => s.soloed);
     const effectiveMute = slot.muted || (anySoloed && !slot.soloed);
@@ -1435,6 +1442,10 @@ class MultiEngine {
     slot.player.start(t, slot.startOffset);
     slot.startedAt = t;
     slot.playing = true;
+    // A slot started on its own needs the pattern clock running, and needs an origin to
+    // count steps from if Play All has never been pressed this session.
+    if (this.pulseAnchorAt <= 0) this.pulseAnchorAt = t;
+    if (slot.pulse?.on) this.startPulseClock();
   }
 
   stopSlot(id: string, instant = false): void {
@@ -1454,6 +1465,17 @@ class MultiEngine {
       try { slot.player.stop(now + MultiEngine.FADE_SEC); } catch { /* ignore */ }
     }
     slot.playing = false;
+    /**
+     * A paused slot must stop pulsing too, and not a beat later.
+     *
+     * The scheduler stops offering new steps as soon as `playing` is false, but the notes
+     * already scheduled — up to a horizon ahead, each with a tail of up to 1.2s — carry on
+     * sounding over a slot the UI says is paused. On an instant pause that reads as the
+     * button not working. A faded pause still fades, because the voices run through the
+     * slot's own volume.
+     */
+    if (instant) this.releasePulseVoices(slot, now);
+    slot.pulseNextStep = undefined;
   }
 
   getSlot(id: string): MultiSlot | null {

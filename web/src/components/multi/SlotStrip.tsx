@@ -324,6 +324,8 @@ interface Props {
   onSetTempoAnchor: () => void;
   onTakeTempoAnchor: () => void;
   onTempoMatch: () => void;
+  /** Pick a loop for this slot alone, the way Suggest picks them for the rack. */
+  onAutoLoop: () => void;
   /** Apply an explicit stretch ratio (1 = original length). Rebuilds the buffer, so it is
    *  driven from the knob's commit rather than its drag. */
   onStretchChange: (ratio: number) => void;
@@ -368,7 +370,7 @@ interface Props {
   onApplyPreset: (preset: MultiPreset) => void;
 }
 
-export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedBpm, anchorBpm, gridBpm, rawGridBpm, tempoStale, tempoOnGrid, tempoRelation, effectiveRelation, autoRelation, onTempoRelationChange, isReference, hasReference, isMatched, matchedBasePitch, pitchInterval, slotIndex, chopSettings, onPitchIntervalChange, onRemove, onChange, onSetReference, onTakeReference, onMatch, isTempoAnchor, hasTempoAnchor, onSetTempoAnchor, onTakeTempoAnchor, onTempoMatch, onStretchChange, stretch, stretching, onSavePreset, onDeletePreset, onApplyPreset }: Props) {
+export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedBpm, anchorBpm, gridBpm, rawGridBpm, tempoStale, tempoOnGrid, tempoRelation, effectiveRelation, autoRelation, onTempoRelationChange, isReference, hasReference, isMatched, matchedBasePitch, pitchInterval, slotIndex, chopSettings, onPitchIntervalChange, onRemove, onChange, onSetReference, onTakeReference, onMatch, isTempoAnchor, hasTempoAnchor, onSetTempoAnchor, onTakeTempoAnchor, onTempoMatch, onAutoLoop, onStretchChange, stretch, stretching, onSavePreset, onDeletePreset, onApplyPreset }: Props) {
   const [presetName, setPresetName] = useState("");
   const [isPlaying, setIsPlaying] = useState(false);
   const [chopping, setChopping] = useState(false);
@@ -1072,18 +1074,34 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
               latches, saves with the session and renders in an export. The two gestures next
               to it cannot do any of that, which is the whole reason this exists. */}
           <button type="button"
-            onClick={() => update({
-              pulse: slot.pulse?.on
-                ? undefined
-                : makePulse({ stepsPerBar: 16, k: 5, n: 16 }),
-            })}
+            onClick={() => {
+              if (slot.pulse?.on) { update({ pulse: undefined }); return; }
+              /**
+               * Match first, then pattern. Keys, then tempos — the only order that holds.
+               *
+               * A pattern is steps of the ANCHOR's bar, so putting one on a stem that has
+               * not been matched gives you a figure counted in a bar this stem does not
+               * play. You would hear it as the pulse being out of time with the rack, and
+               * the fix would be two other buttons nobody told you to press. Pressing them
+               * here costs nothing when the slot is already matched: both handlers no-op.
+               */
+              // A stem added by hand loops its whole file, and a pattern over four minutes
+              // of audio is a wash with holes in it rather than a figure. Only when the loop
+              // IS the whole file — a loop you chose yourself is never overwritten.
+              const whole = buffer && slot.loopStart <= 0.01
+                && slot.loopEnd >= buffer.duration - 0.01;
+              if (whole) onAutoLoop();
+              if (hasReference && !isReference && !isMatched) onMatch();
+              if (hasTempoAnchor && !isTempoAnchor) onTempoMatch();
+              update({ pulse: makePulse({ stepsPerBar: 16, k: 5, n: 16 }) });
+            }}
             disabled={!buffer}
             className={cn("rounded px-2 py-1 text-xs font-bold uppercase tracking-wide transition",
               slot.pulse?.on
                 ? "bg-sky-500/25 text-sky-300 ring-1 ring-sky-400/50"
                 : "bg-muted/80 text-foreground/70 hover:text-sky-300 hover:bg-muted",
               !buffer && "opacity-30 cursor-not-allowed")}
-            title="Pulse — re-attacks this stem on the grid, so a sustained part becomes a rhythmic one. Runs by itself; no holding.">
+            title="Pulse — re-attacks this stem on the grid, so a sustained part becomes a rhythmic one. Matches its key and tempo to the rack first if they are not already. Runs by itself; no holding.">
             ↯ Pulse
           </button>
           <button type="button"
@@ -1547,7 +1565,7 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
                   className={cn("px-1.5 py-0.5 text-[10px] font-mono tabular-nums transition",
                     "bg-muted/60 text-foreground/54 hover:text-foreground",
                     !rawGridBpm && "opacity-30 cursor-not-allowed")}
-                  title={`Loop ${b} beats. Odd lengths slide against the other stems and meet again later — no stretch, no pitch change.`}>
+                  title={`Loop ${b} beats${b % 4 === 0 ? ` (${b / 4} bar${b === 4 ? "" : "s"})` : ""}. Odd lengths slide against the other stems and meet again later — no stretch, no pitch change.`}>
                   {b}
                 </button>
               ))}
@@ -1805,7 +1823,13 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
           adjustment stay visually distinct — anything on the anchor's grid lives up there
           (including the whole delay, whose time is a division of the bar), character here. */}
       <div className="flex flex-wrap gap-x-3 gap-y-2 pt-1">
-        <Knob label="Gain" value={slot.gain} min={-60} max={6} step={0.5} defaultValue={0} size={40}
+        {/* Up to +28dB, not +6. Two things needed the room: a pulsing slot plays short
+            slices through a trim and its own limiter, so it sits well below a stem playing
+            straight; and a quiet ambient stem can start 25dB under a loud one, which is more
+            than a +6 trim can ever make up. The master limiter still owns the ceiling, so
+            the cost of the extra range is one slot being able to dominate — which is what a
+            gain knob is for. */}
+        <Knob label="Gain" value={slot.gain} min={-60} max={28} step={0.5} defaultValue={0} size={40}
           displayValue={slot.gain <= -60 ? "−∞" : `${slot.gain > 0 ? "+" : ""}${slot.gain.toFixed(1)}dB`}
           onChange={(v) => update({ gain: v })} />
         <Knob label="Grit" value={slot.effects.grit ?? 0} min={0} max={1} step={0.01} defaultValue={0} size={40}
