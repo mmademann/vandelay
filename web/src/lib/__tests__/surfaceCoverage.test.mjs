@@ -696,9 +696,17 @@ section("12e-bis. no persist reads a value a setEntries updater assigns");
      !/(persisted|updated) = next;/.test(multiPage),
      "a persist that depends on React choosing the eager path is a write that silently "
      + "does not happen");
+  ok("the flush waits for a commit where the slot is not mid-stretch",
+     /if \(e\.stretching\) continue;/.test(multiPage)
+       && /pendingPersistRef\.current\.delete\(id\);\n\s*persistMatchedState\(e,/.test(multiPage)
+       && !/setTimeout\(\(\) => \{\n\s*const e = entriesRef\.current\.find/.test(multiPage),
+     "verified headlessly, not by reading: on the decode path React commits `stretching: "
+     + "true` only AFTER the whole synchronous rebuild has run, so the first commit this "
+     + "effect sees still carries stretch 1. Writing there saved the 1 over the restored "
+     + "ratio and the next load came up flat — which is what made a re-matched rack revert "
+     + "however many times it was re-matched");
   ok("there is one after-commit helper and all three callers use it",
-     /function persistSlotAfterCommit\(slotId: string\) \{\n\s*setTimeout\(\(\) => \{/.test(multiPage)
-       && /const e = entriesRef\.current\.find\(\(x\) => x\.slot\.id === slotId\);/.test(multiPage)
+     /function persistSlotAfterCommit\(slotId: string\) \{\n\s*pendingPersistRef\.current\.add\(slotId\);/.test(multiPage)
        && (multiPage.match(/persistSlotAfterCommit\(/g) ?? []).length === 4,
      "the stretch, the re-apply on load and the quantize all had their own copy of it");
 }

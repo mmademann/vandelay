@@ -1382,16 +1382,36 @@ export function MultiPage() {
    * the page reloaded, and the autosave record still held loop fractions and a gain from
    * whenever the write last happened to land.
    *
-   * So the write is scheduled for after the commit and read from `entriesRef`, which is
-   * current by then: React's render is scheduled on a MessageChannel, which runs ahead of a
-   * timeout. A slot removed in the meantime simply has nothing to write.
+   * A `setTimeout(0)` is NOT after the commit, which is how this was written first and how
+   * it kept failing: on the decode path the timer fired while entriesRef still said stretch
+   * 1, so it wrote a 1 over the ratio that had just been restored, and the next load came up
+   * flat. Headless trace of the second write on a restore:
+   *
+   *     WRITE stretch=1 :: saveSlotSettings <- persistMatchedState <- persistSlotAfterCommit
+   *
+   * An effect on `entries` is after the commit by definition, so that is what flushes the
+   * queue. A slot removed in the meantime simply has nothing to write.
    */
+  const pendingPersistRef = useRef<Set<string>>(new Set());
   function persistSlotAfterCommit(slotId: string) {
-    setTimeout(() => {
-      const e = entriesRef.current.find((x) => x.slot.id === slotId);
-      if (e) persistMatchedState(e, e.isMatched ?? false, e.matchedBasePitch ?? 0);
-    }, 0);
+    pendingPersistRef.current.add(slotId);
   }
+  useEffect(() => {
+    if (pendingPersistRef.current.size === 0) return;
+    for (const id of Array.from(pendingPersistRef.current)) {
+      // From `entries` — the committed value this effect was handed.
+      const e = entries.find((x) => x.slot.id === id);
+      if (!e) { pendingPersistRef.current.delete(id); continue; }
+      // Not the commit we are waiting for. On the decode path React commits the
+      // `stretching: true` flag AFTER the whole synchronous rebuild has already run, so the
+      // first commit this effect sees still carries stretch 1 — writing there is exactly
+      // the bug, and it is two commits early. Stay queued until the slot is settled.
+      if (e.stretching) continue;
+      pendingPersistRef.current.delete(id);
+      persistMatchedState(e, e.isMatched ?? false, e.matchedBasePitch ?? 0);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entries]);
 
   async function matchSlotToReference(targetSlotId: string) {
     if (!referenceSlotIdRef.current || targetSlotId === referenceSlotIdRef.current) return;
