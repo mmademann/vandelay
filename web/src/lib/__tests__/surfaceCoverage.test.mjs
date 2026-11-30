@@ -721,6 +721,30 @@ section("12e-ter. only a rate change re-evaluates the MATCHED badge");
      "an effects-only patch must leave the badge exactly as it found it");
 }
 
+section("12e-quater. a restoring stretch cannot be written over");
+{
+  // The slot is published at stretch 1 and its buffer is rebuilt a second later. Every
+  // writer in that window honestly believes the slot is unstretched, and saveSlotSettings
+  // replaces the whole record — so one stray write saves the 1, the next reload loads the
+  // slot flat, and no amount of re-matching sticks because the next reload flattens it
+  // again. That is exactly how it presented: "how many times do I need to re-match these".
+  //
+  // Guarding the callers was tried first and is not enough — there are six of them across
+  // two files, and the one that bites is whichever was missed. The hold belongs at the one
+  // place every write goes through.
+  const settings = read("lib/multiSettings.ts");
+  ok("the hold lives inside saveSlotSettings, not in its callers",
+     /const held = heldStretch\.get\(uuid\);/.test(settings)
+       && /all\[uuid\] = held !== undefined \? \{ \.\.\.settings, stretch: held \} : settings;/.test(settings),
+     "a per-caller guard only protects the callers somebody remembered");
+  ok("the load path takes the hold BEFORE the slot is published",
+     /if \(restoreStretch !== null\) holdSlotStretch\(slot\.id, restoreStretch\);[\s\S]{0,200}setEntries\(\(prev\) =>/.test(multiPage),
+     "taken after the publish, the gap it exists to close is already open");
+  ok("and releases it only once the rebuild has landed",
+     /reapplyStretch\(slot\.id, buffer, restoreStretch, 1\)[\s\S]{0,160}\.finally\(\(\) => releaseSlotStretch\(slot\.id\)\)/.test(multiPage),
+     "releasing earlier — or not at all on a failed stretch — reopens it");
+}
+
 section("12f. a picker row never sits on a raw YouTube id");
 {
   // GET /api/stems/library falls back to the id when history has no title yet, and there is

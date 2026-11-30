@@ -46,6 +46,8 @@ import {
   type ThrowPreset,
   loadAnchorKey,
   saveAnchorKey,
+  holdSlotStretch,
+  releaseSlotStretch,
   clearAnchorKey,
   loadActiveSessionName,
   saveActiveSessionName,
@@ -1074,6 +1076,10 @@ export function MultiPage() {
         console.timeEnd(`[multi] ${label} total`);
         console.log(`[multi] ${label} READY (key: ${detectedKey ?? "pending"})`);
 
+        // Hold the ratio before anything can see this slot. It is published at stretch 1 and
+        // rebuilt a second later, and every writer in that gap would otherwise save the 1.
+        if (restoreStretch !== null) holdSlotStretch(slot.id, restoreStretch);
+
         // Slot is now playable — display immediately
         setEntries((prev) =>
           prev.map((en) =>
@@ -1130,7 +1136,9 @@ export function MultiPage() {
         };
 
         if (restoreStretch !== null) {
-          void reapplyStretch(slot.id, buffer, restoreStretch, 1).then(applyRestoredPhase);
+          void reapplyStretch(slot.id, buffer, restoreStretch, 1)
+            .then(applyRestoredPhase)
+            .finally(() => releaseSlotStretch(slot.id));
         } else {
           applyRestoredPhase();
         }
@@ -1336,10 +1344,6 @@ export function MultiPage() {
   }
 
   function persistMatchedState(entry: SlotEntry, isMatched: boolean, matchedBasePitch: number) {
-    // A slot mid-rebuild is carrying a stretch that is not its real one — on the decode
-    // path it reads 1 until reapplyStretch lands. saveSlotSettings replaces the whole
-    // record, so writing now saves that 1 over the ratio being restored.
-    if (entry.stretching) return;
     const dur = entry.buffer?.duration ?? 1;
     const s = entry.slot;
     saveSlotSettings(s.id, {

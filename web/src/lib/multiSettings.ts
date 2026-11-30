@@ -97,9 +97,35 @@ export function loadSlotSettings(uuid: string): MultiSlotSavedSettings | null {
   return all[uuid] ?? null;
 }
 
+/**
+ * Stretch ratios that are being restored right now, by slot id.
+ *
+ * A slot is published to the UI at stretch 1 and its buffer is rebuilt a second later, so
+ * for that second every surface honestly believes the slot is unstretched. Any write in
+ * that window — a knob, a match flag clearing, an auto-match patch — saves 1 over the
+ * ratio being restored, and because saveSlotSettings replaces the whole record there is
+ * nothing left to recover from. The NEXT reload then loads the slot flat for good, which
+ * is exactly how a rack kept coming back unmatched however many times it was re-matched.
+ *
+ * Guarding the callers does not work: there are six of them across two files and the one
+ * that bites is whichever was overlooked. So the hold lives at the single choke point every
+ * write goes through, and a held slot's stretch cannot be written to anything else.
+ */
+const heldStretch = new Map<string, number>();
+
+/** Protect `uuid`'s stretch until the restore that is about to run has landed. */
+export function holdSlotStretch(uuid: string, ratio: number): void {
+  heldStretch.set(uuid, ratio);
+}
+
+export function releaseSlotStretch(uuid: string): void {
+  heldStretch.delete(uuid);
+}
+
 export function saveSlotSettings(uuid: string, settings: MultiSlotSavedSettings): void {
   const all = loadAllSlotSettings();
-  all[uuid] = settings;
+  const held = heldStretch.get(uuid);
+  all[uuid] = held !== undefined ? { ...settings, stretch: held } : settings;
   try { localStorage.setItem(SLOT_SETTINGS_KEY, JSON.stringify(all)); } catch {}
 }
 
