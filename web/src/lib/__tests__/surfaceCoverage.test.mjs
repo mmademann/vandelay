@@ -703,6 +703,24 @@ section("12e-bis. no persist reads a value a setEntries updater assigns");
      "the stretch, the re-apply on load and the quantize all had their own copy of it");
 }
 
+section("12e-ter. only a rate change re-evaluates the MATCHED badge");
+{
+  // handleSlotChange runs on every patch there is — a knob, the gain, a loop handle, a
+  // pulse edit. It used to recompute `stillMatched` on all of them and assign the result
+  // straight to isMatched, so turning Grit could drop the badge off a slot whose speed and
+  // pitch had not moved. And since only the clearMatch branch persists, a reload put the
+  // badge back: the flag flickered with no trace of why, which read as stems drifting out
+  // of match on their own.
+  //
+  // Invariant 16 already says this is a speed-or-pitch question. The guard just has to be
+  // the same one in both places.
+  ok("the recompute is gated on the same condition as the clear",
+     /const ratePatch = patch\.speed !== undefined \|\| patch\.pitch !== undefined;/.test(multiPage)
+       && /const stillMatched = !ratePatch\n\s*\? e\.isMatched/.test(multiPage)
+       && /const clearMatch = ratePatch && !stillMatched;/.test(multiPage),
+     "an effects-only patch must leave the badge exactly as it found it");
+}
+
 section("12f. a picker row never sits on a raw YouTube id");
 {
   // GET /api/stems/library falls back to the id when history has no title yet, and there is

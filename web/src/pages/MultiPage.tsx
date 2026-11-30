@@ -1226,13 +1226,23 @@ export function MultiPage() {
         const nextSlot = { ...e.slot, ...patch };
         // From `prev`, not entriesRef: inside an updater the ref may be a render behind.
         const refSlot = prev.find((x) => x.slot.id === referenceSlotIdRef.current)?.slot;
-        const stillMatched =
-          e.isMatched && refSlot !== undefined && e.slot.id !== refSlot.id
+        // Only a patch that moves the rate can change whether a slot is in tune with the
+        // anchor — and that is the same condition `clearMatch` below already uses.
+        //
+        // This used to run on EVERY patch and assign the result straight to isMatched, so
+        // turning Grit, or any other effect, or the gain, or a loop handle, could drop the
+        // badge. Worse, only the clearMatch branch writes to storage, so the flag came back
+        // on the next reload — which is exactly how it read from the outside: stems going
+        // unmatched at random after playing with the rack for a while.
+        const ratePatch = patch.speed !== undefined || patch.pitch !== undefined;
+        const stillMatched = !ratePatch
+          ? e.isMatched
+          : e.isMatched && refSlot !== undefined && e.slot.id !== refSlot.id
             ? computeIsMatched(nextSlot, e.matchedBasePitch, refSlot.speed)
             : e.isMatched && refSlot === undefined
               ? false
               : e.isMatched;
-        const clearMatch = (patch.speed !== undefined || patch.pitch !== undefined) && !stillMatched;
+        const clearMatch = ratePatch && !stillMatched;
         const updated = { ...e, slot: nextSlot, isMatched: clearMatch ? false : stillMatched };
         if (clearMatch) {
           const dur = e.buffer?.duration ?? 1;
