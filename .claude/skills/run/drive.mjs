@@ -167,7 +167,7 @@ const left = () => Math.max(0, DEADLINE - Date.now());
  * is not a timeout, it is a false failure — Generate reported "every slot got the same
  * tone" purely because the cap cut it off before its final tone pass ran.
  */
-const STEP_CAPS = { generate: 150, pulse: 150, export: 120, decode: 90 };
+const STEP_CAPS = { generate: 150, pulse: 150, export: 120, decode: 90, persist: 150 };
 
 async function attempt(name, fn) {
   if (left() === 0) { step[name] = "SKIPPED: out of time"; timedOut = true; return; }
@@ -629,6 +629,78 @@ await attempt("export", async () => {
   if (peak < 500) throw new Error(`export is silent (peak ${peak})`);
 });
 await shot("05-exported");
+
+/**
+ * A saved stretch survives a reload — the one thing npm test cannot check.
+ *
+ * This is the only step that asserts on STORAGE rather than on the screen, and it exists
+ * because the bug it pins was invisible everywhere else: the slot rendered at the right
+ * ratio, played at the right tempo and sounded correct, and the record underneath had
+ * already been overwritten with 1. You only found out on the NEXT load, by which point the
+ * field had been dropped entirely and could not heal. It survived four attempted fixes that
+ * were all reasoned out by reading the code.
+ *
+ * The cause was React commit ordering — `stretching: true` commits AFTER the synchronous
+ * rebuild, so the first commit a persist flush sees still carries stretch 1 — and no
+ * source-reading rule can see that. Only running the real app can.
+ *
+ * Seeds one slot's record with a known ratio, loads it twice, and reads the record back
+ * both times. Last step in the run: it writes to localStorage, so nothing after it should
+ * depend on what was there before.
+ */
+await attempt("persist", async () => {
+  const KEY = "vandelay:multi:slot-settings:v1";
+  const UUID = "11111111-2222-3333-4444-555555555555";
+  const RATIO = 0.75;
+  const token = slots.split(",")[0];
+
+  // Before the app boots, or the startup import replaces slot-settings wholesale from
+  // multi-state.json whenever the sessions key is missing — which silently deletes the seed.
+  await page.context().addInitScript(({ key, uuid, ratio }) => {
+    if (!localStorage.getItem("vandelay:multi:sessions:v1")) {
+      localStorage.setItem("vandelay:multi:sessions:v1", "[]");
+    }
+    const all = JSON.parse(localStorage.getItem(key) || "{}");
+    if (!all[uuid]) {
+      all[uuid] = {
+        speed: 1, pitch: 0, linkPitch: true, gain: 0, muted: false, soloed: false,
+        effects: { speed: 1, pitch: 0, linkPitch: true, reverbType: "algorithmic",
+                   reverbDecay: 1.6, reverbWet: 0.1, delayTime: 0.3, delayFeedback: 0.3,
+                   delayWet: 0, bassBoost: 0, gain: 1, grit: 0 },
+        loopStartFrac: 0.2, loopEndFrac: 0.4,
+        isMatched: false, matchedBasePitch: 0, pitchInterval: 12,
+        bypassMasterSpeed: false, stretch: ratio, phase: 0,
+      };
+      localStorage.setItem(key, JSON.stringify(all));
+    }
+  }, { key: KEY, uuid: UUID, ratio: RATIO });
+
+  const url = `${WEB}/?slots=${UUID}:${token}`;
+  const seen = [];
+  for (const pass of [1, 2]) {
+    await page.goto(url, { waitUntil: "domcontentloaded", timeout: 60000 });
+    await page.waitForFunction(() => document.querySelectorAll("canvas").length > 0, { timeout: 120000 });
+    // The rebuild is synchronous and lands a beat after the slot is on screen; the write
+    // this step is about happens after that.
+    await page.waitForTimeout(6000);
+    const got = await page.evaluate(([k, uuid]) => {
+      const r = JSON.parse(localStorage.getItem(k) || "{}")[uuid];
+      return r ? r.stretch : null;
+    }, [KEY, UUID]);
+    const ui = await page.evaluate(() => (document.body.innerText.match(/STRETCH\s+(\d+)%/) || [])[1] ?? null);
+    seen.push({ pass, stored: got, ui });
+  }
+  step.persistStretch = seen;
+  for (const { pass, stored, ui } of seen) {
+    if (stored === null || Math.abs(stored - RATIO) > 0.01) {
+      throw new Error(`load ${pass}: stored stretch is ${stored}, expected ${RATIO}`);
+    }
+    if (ui !== String(Math.round(RATIO * 100))) {
+      throw new Error(`load ${pass}: UI shows ${ui}%, expected ${Math.round(RATIO * 100)}%`);
+    }
+  }
+});
+await shot("06-persist");
 
 console.log(JSON.stringify({
   slots,
