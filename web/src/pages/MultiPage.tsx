@@ -1084,11 +1084,10 @@ export function MultiPage() {
         setEntries((prev) =>
           prev.map((en) =>
             en.slot.id === slot.id
-              // stretching starts true when a restore is pending. The entry is published at
-              // stretch 1 and the rebuild finishes a second later, so anything that writes
-              // the record in that gap writes 1 over the saved ratio — and the NEXT reload
-              // then reads the flattened record and the slot comes back unstretched for
-              // good. Both persist paths skip a slot while this flag is up.
+              // stretching starts true when a restore is pending, so the Stretch and Snap
+              // controls are disabled for the second the rebuild takes — the same second in
+              // which this entry's `stretch` reads 1 and is not yet true. What storage does
+              // in that window is handled by holdSlotStretch, not by this flag.
               ? { ...en, slot: finalSlot, title, loading: false, error: null, buffer, sourceBuffer: buffer, stretch: 1, tempoRelation: restoreRelation, effectiveRelation: restoreRelation ?? 1, stretching: restoreStretch !== null, detectedKey, detectedBpm, isMatched, matchedBasePitch, pitchInterval }
               : en,
           ),
@@ -1519,6 +1518,9 @@ export function MultiPage() {
   async function handleStretchChange(slotId: string, ratio: number) {
     const entry = entriesRef.current.find((e) => e.slot.id === slotId);
     if (!entry?.sourceBuffer) return;
+    // An explicit stretch outranks a restore still in flight: the hold exists to protect a
+    // ratio nobody has asked to change, and this is somebody asking.
+    releaseSlotStretch(slotId);
     if (Math.abs(ratio - entry.stretch) < 0.005) return;
     // reapplyStretch persists from inside its own state updater, which is the only place
     // that sees the post-stretch buffer and loop bounds together. Writing again here read
@@ -1609,6 +1611,9 @@ export function MultiPage() {
     // readable tempo, already on the grid — were indistinguishable from a dead button.
     const anchorId = tempoAnchorIdRef.current;
     if (!anchorId || anchorId === targetSlotId) return null;
+    // Same rule as the manual knob: a match asked for during the restore window decides the
+    // ratio, so the hold must not write the old one back over it.
+    releaseSlotStretch(targetSlotId);
 
     const anchorEntry = entriesRef.current.find((e) => e.slot.id === anchorId);
     const target = entriesRef.current.find((e) => e.slot.id === targetSlotId);
