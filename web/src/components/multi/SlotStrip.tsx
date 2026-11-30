@@ -483,6 +483,10 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
   }
 
   function persistSettings(patch: Partial<MultiSlot>, overridePitchInterval?: 1 | 7 | 12) {
+    // Same rule as persistMatchedState: while the buffer is being rebuilt the `stretch`
+    // prop is not this slot's real ratio, and saveSlotSettings replaces the whole record —
+    // so a write here saves the wrong one and the slot loads flat next time.
+    if (stretching) return;
     const merged = { ...slot, ...patch };
     const dur = (buffer?.duration ?? 0) > 0 ? buffer!.duration : 1;
     saveSlotSettings(slot.id, {

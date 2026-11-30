@@ -1078,7 +1078,12 @@ export function MultiPage() {
         setEntries((prev) =>
           prev.map((en) =>
             en.slot.id === slot.id
-              ? { ...en, slot: finalSlot, title, loading: false, error: null, buffer, sourceBuffer: buffer, stretch: 1, tempoRelation: restoreRelation, effectiveRelation: restoreRelation ?? 1, stretching: false, detectedKey, detectedBpm, isMatched, matchedBasePitch, pitchInterval }
+              // stretching starts true when a restore is pending. The entry is published at
+              // stretch 1 and the rebuild finishes a second later, so anything that writes
+              // the record in that gap writes 1 over the saved ratio — and the NEXT reload
+              // then reads the flattened record and the slot comes back unstretched for
+              // good. Both persist paths skip a slot while this flag is up.
+              ? { ...en, slot: finalSlot, title, loading: false, error: null, buffer, sourceBuffer: buffer, stretch: 1, tempoRelation: restoreRelation, effectiveRelation: restoreRelation ?? 1, stretching: restoreStretch !== null, detectedKey, detectedBpm, isMatched, matchedBasePitch, pitchInterval }
               : en,
           ),
         );
@@ -1331,6 +1336,10 @@ export function MultiPage() {
   }
 
   function persistMatchedState(entry: SlotEntry, isMatched: boolean, matchedBasePitch: number) {
+    // A slot mid-rebuild is carrying a stretch that is not its real one — on the decode
+    // path it reads 1 until reapplyStretch lands. saveSlotSettings replaces the whole
+    // record, so writing now saves that 1 over the ratio being restored.
+    if (entry.stretching) return;
     const dur = entry.buffer?.duration ?? 1;
     const s = entry.slot;
     saveSlotSettings(s.id, {
