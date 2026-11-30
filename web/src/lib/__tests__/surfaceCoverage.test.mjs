@@ -1999,10 +1999,13 @@ section("12an. flavours: why two suggestions sound different");
   ok("the row names the character",
      /flavour: string;/.test(sug) && /\{c\.label\.flavour\}/.test(transport),
      "a difference you can hear but cannot see is indistinguishable from no difference");
-  ok("everything a suggestion wrote is persisted",
-     /for \(const e of entriesRef\.current\) \{\n\s*persistMatchedState\(e, e\.isMatched \?\? false, e\.matchedBasePitch \?\? 0\);/.test(multiPage),
+  ok("everything a suggestion wrote is persisted, from committed state",
+     /setEntries\(\(prev\) => \{\n\s*for \(const e of prev\) persistMatchedState\(e, e\.isMatched \?\? false, e\.matchedBasePitch \?\? 0\);/.test(multiPage)
+       && !/for \(const e of entriesRef\.current\) \{\n\s*persistMatchedState\(/.test(multiPage),
      "matching persists the slots it stretches; loops, tone and phase have no other writer "
-     + "on this path and would vanish on refresh");
+     + "on this path and would vanish on refresh. It reads the updater's `prev` because a "
+     + "`setTimeout(0)` is not a commit — proved headlessly on the decode path, where the "
+     + "same shape wrote a stale value into storage two commits early");
 }
 
 section("12ao. a saved version keeps what the suggestion said");
@@ -2770,7 +2773,8 @@ section("14. Pulse — a pattern is data, not a gesture");
        && /buildPulseSlots\(stemsLibrary, metas, viabilityMapRef\.current/.test(multiPage)
        && /const want = pendingPulseRef\.current;/.test(multiPage)
        && /await handleComputeSuggestions\(\);\n        if \(suggestionsRef\.current\.length > 0\) await handlePickSuggestion\(0\);/.test(multiPage)
-       && /> MAX_PULSE_LOOP_SEC\) autoLoopSlot\(e\.slot\.id\);/.test(multiPage)
+       && /> MAX_PULSE_LOOP_SEC\) tooLong\.push\(e\.slot\.id\);/.test(multiPage)
+       && /for \(const id of tooLong\) autoLoopSlot\(id\);/.test(multiPage)
        && /pendingPulseRef = useRef<string\[\] \| null>/.test(multiPage),
      "a pattern over a four-minute region is a wash with holes in it, so SOMETHING has to "
      + "pick the loops: Suggest does, and the pulse voicing runs after it so the tone it "

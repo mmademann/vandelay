@@ -2545,9 +2545,17 @@ export function MultiPage() {
 
     // None of the above survives a refresh until it is written down. Matching persists the
     // slots it stretches, but loops, tone and phase have no other writer on this path.
-    for (const e of entriesRef.current) {
-      persistMatchedState(e, e.isMatched ?? false, e.matchedBasePitch ?? 0);
-    }
+    //
+    // Read from an updater's `prev`, not from entriesRef after a timeout. A `setTimeout(0)`
+    // is NOT a guarantee that React has committed — proved headlessly on the decode path,
+    // where the flush ran two commits early and wrote a stale stretch that then survived
+    // into storage. Here the same mistake would persist pre-suggestion loops, tone and
+    // phase, and the whole suggestion would evaporate on the next reload while looking
+    // perfect until then. `prev` is the latest queued state whenever the updater runs.
+    setEntries((prev) => {
+      for (const e of prev) persistMatchedState(e, e.isMatched ?? false, e.matchedBasePitch ?? 0);
+      return prev;
+    });
   }
 
   /**
@@ -3229,10 +3237,17 @@ export function MultiPage() {
        * driver kept reading back loops of two and three minutes while this code claimed to
        * cap them at forty seconds.
        */
+      // Same rule as the persist above: a frame is not a commit either. Reading the bounds
+      // out of an updater's `prev` is the only form of this that cannot be a render behind.
+      const tooLong: string[] = [];
+      setEntries((prev) => {
+        for (const e of prev) {
+          if (e.slot.loopEnd - e.slot.loopStart > MAX_PULSE_LOOP_SEC) tooLong.push(e.slot.id);
+        }
+        return prev;
+      });
       await new Promise((r) => requestAnimationFrame(() => r(null)));
-      for (const e of entriesRef.current) {
-        if (e.slot.loopEnd - e.slot.loopStart > MAX_PULSE_LOOP_SEC) autoLoopSlot(e.slot.id);
-      }
+      for (const id of tooLong) autoLoopSlot(id);
       await new Promise((r) => setTimeout(r, 0));
 
       setGenerateStage("writing the patterns\u2026");
