@@ -671,9 +671,36 @@ section("12e. an async stretch must not resurrect the slot it captured");
        && /\.\.\.e\.slot\.effects, \.\.\.matchedDelay\(e\.slot\.effects\)/.test(fn ?? "")
        && !/\.\.\.target\.slot/.test(fn ?? ""),
      "spreading target.slot after an await reverts anything changed during the rebuild");
-  ok("and persists that same committed entry",
-     /persisted = next;/.test(fn ?? "") && !/persistMatchedState\(\s*\{ \.\.\.target/.test(fn ?? ""),
-     "persisting the stale copy writes the reverted value to storage too");
+  ok("and persists after the commit, not from a variable the updater assigns",
+     /persistSlotAfterCommit\(targetSlotId\);/.test(fn ?? "")
+       && !/persisted = next;/.test(fn ?? "")
+       && !/persistMatchedState\(\s*\{ \.\.\.target/.test(fn ?? ""),
+     "React runs a setEntries updater eagerly only while the fiber has no update queued, "
+     + "and this path always has one. Reading the captured value on the next line found "
+     + "null and skipped the write in silence, so a re-matched slot came back at its old "
+     + "stretch after a refresh while the engine and the UI both had the new one");
+}
+
+section("12e-bis. no persist reads a value a setEntries updater assigns");
+{
+  // The bug this pins cost a whole session's tempo work: Re-match rebuilt the buffer, moved
+  // the loop and updated the UI, and the write to localStorage never happened — so a refresh
+  // brought back the pre-match stretch while a session saved in between had the new one.
+  //
+  // The shape is seductive because deriving from the updater's `prev` IS right (invariant
+  // 17). What is not right is reading what the updater assigned on the next line: React only
+  // runs it eagerly while the fiber has no update queued, which is never true on these
+  // paths. Scheduling the write for after the commit and reading entriesRef is the fix, and
+  // it is the only shape allowed here.
+  ok("the capture-and-read-next-line pattern is gone",
+     !/(persisted|updated) = next;/.test(multiPage),
+     "a persist that depends on React choosing the eager path is a write that silently "
+     + "does not happen");
+  ok("there is one after-commit helper and all three callers use it",
+     /function persistSlotAfterCommit\(slotId: string\) \{\n\s*setTimeout\(\(\) => \{/.test(multiPage)
+       && /const e = entriesRef\.current\.find\(\(x\) => x\.slot\.id === slotId\);/.test(multiPage)
+       && (multiPage.match(/persistSlotAfterCommit\(/g) ?? []).length === 4,
+     "the stretch, the re-apply on load and the quantize all had their own copy of it");
 }
 
 section("12f. a picker row never sits on a raw YouTube id");
@@ -2419,7 +2446,7 @@ section("12au. a second and third front panel, from the same chart-reading rules
        && /return "still loading";/.test(multiPage)
        && /no tempo could be read from the anchor/.test(multiPage)
        && /nothing to stretch/.test(multiPage)
-       && /\.then\(\(note\) => \{\n\s*quantizeAllToAnchorGrid\(entry\.slot\.id\);\n\s*if \(note\) setGridNote\(note\);/.test(multiPage),
+       && /const note = await stretchSlotToTempoAnchor\(entry\.slot\.id, undefined, true\);[\s\S]{0,700}quantizeAllToAnchorGrid\(entry\.slot\.id\);\n\s*if \(note\) setGridNote\(note\);/.test(multiPage),
      "three of its exits are legitimate no-ops — no anchor, no readable tempo, already on "
      + "the grid — and as bare returns they were indistinguishable from a dead button");
 

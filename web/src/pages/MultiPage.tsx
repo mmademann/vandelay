@@ -1134,7 +1134,10 @@ export function MultiPage() {
           speed: finalSlot.speed, pitch: finalSlot.pitch, linkPitch: finalSlot.linkPitch,
           gain: finalSlot.gain, muted: finalSlot.muted, soloed: finalSlot.soloed, effects: finalSlot.effects,
           loopStartFrac: finalSlot.loopStart / dur, loopEndFrac: finalSlot.loopEnd / dur,
-          isMatched: pendingSlot?.isMatched, matchedBasePitch: pendingSlot?.matchedBasePitch,
+          // The restored values, not the session's alone: on a plain refresh pendingSlot is
+          // undefined, so this wrote `undefined` over the flag the record had just supplied
+          // and a matched rack came back reading unmatched on the second reload.
+          isMatched, matchedBasePitch,
           bypassMasterSpeed: finalSlot.bypassMasterSpeed,
           pitchInterval,
           // Keep the ratio we are about to re-apply, so a refresh before any further edit
@@ -1341,6 +1344,33 @@ export function MultiPage() {
     });
   }
 
+  /**
+   * Persist a slot from state that has actually COMMITTED.
+   *
+   * The three callers below all derive their next entry inside a `setEntries` updater, which
+   * is right — `entriesRef.current` is a render behind (invariant 17). What was wrong was
+   * reading the value the updater assigned on the very next line: React only runs an updater
+   * eagerly while the fiber has no update already queued, and these paths always have one
+   * (the `stretching: true` flag, or the previous slot in the quantize loop). The updater is
+   * then deferred to render time, the captured variable is still null, and the write is
+   * skipped in silence.
+   *
+   * That is how a re-matched slot came back at its OLD stretch after a refresh while the
+   * engine, the UI and a saved session all carried the new one — nothing looked broken until
+   * the page reloaded, and the autosave record still held loop fractions and a gain from
+   * whenever the write last happened to land.
+   *
+   * So the write is scheduled for after the commit and read from `entriesRef`, which is
+   * current by then: React's render is scheduled on a MessageChannel, which runs ahead of a
+   * timeout. A slot removed in the meantime simply has nothing to write.
+   */
+  function persistSlotAfterCommit(slotId: string) {
+    setTimeout(() => {
+      const e = entriesRef.current.find((x) => x.slot.id === slotId);
+      if (e) persistMatchedState(e, e.isMatched ?? false, e.matchedBasePitch ?? 0);
+    }, 0);
+  }
+
   async function matchSlotToReference(targetSlotId: string) {
     if (!referenceSlotIdRef.current || targetSlotId === referenceSlotIdRef.current) return;
     // Measure both sides from their loops before comparing, for the same reason tempo does:
@@ -1428,9 +1458,8 @@ export function MultiPage() {
       const loopStart = multiEngine.getLoopStart(slotId);
       const loopEnd = multiEngine.getLoopEnd(slotId);
 
-      // Derive from the updater's own `prev`, which is always current, and persist from
-      // there too — reading entriesRef here had the same staleness problem.
-      let persisted: SlotEntry | null = null;
+      // Derive from the updater's own `prev`, which is always current; the write itself
+      // waits for the commit (see persistSlotAfterCommit).
       setEntries((prev) =>
         prev.map((e) => {
           if (e.slot.id !== slotId) return e;
@@ -1451,16 +1480,12 @@ export function MultiPage() {
               loopEnd: le,
             },
           };
-          persisted = next;
           return next;
         }),
       );
       // Without this a reset back to source tempo would be undone on reload, because the
       // stale saved ratio would simply be re-applied.
-      if (persisted) {
-        const p: SlotEntry = persisted;
-        persistMatchedState(p, p.isMatched ?? false, p.matchedBasePitch ?? 0);
-      }
+      persistSlotAfterCommit(slotId);
     } catch {
       setEntries((prev) => prev.map((e) => (e.slot.id === slotId ? { ...e, stretching: false } : e)));
     }
@@ -1663,7 +1688,6 @@ export function MultiPage() {
       // the old value back. That is why picking a second sweet spot appeared to do nothing
       // until you picked it twice: the first attempt genuinely reverted its own delay, in
       // the audio and in storage, not just in the badge.
-      let persisted: SlotEntry | null = null;
       setEntries((prev) =>
         prev.map((e) => {
           if (e.slot.id !== targetSlotId) return e;
@@ -1682,15 +1706,11 @@ export function MultiPage() {
               ...(matchedDelay ? { effects: { ...e.slot.effects, ...matchedDelay(e.slot.effects) } } : {}),
             },
           };
-          persisted = next;
           return next;
         }),
       );
       // Persist so the stretch can be re-applied on reload — the buffer itself is memory-only.
-      if (persisted) {
-        const pEntry: SlotEntry = persisted;
-        persistMatchedState(pEntry, pEntry.isMatched ?? false, pEntry.matchedBasePitch ?? 0);
-      }
+      persistSlotAfterCommit(targetSlotId);
       return `stretched to ${Math.round(stretch * 100)}% — now at ${Math.round(anchorBpm)} bpm`;
     } catch {
       setEntries((prev) => prev.map((e) => (e.slot.id === targetSlotId ? { ...e, stretching: false } : e)));
@@ -2040,7 +2060,6 @@ export function MultiPage() {
       // Persist from the updater's own `prev`, not from the captured `entry`: the latter is
       // pre-stretch, and persistMatchedState divides by buffer.duration to store loop
       // fractions — using the old duration would save bounds that are wrong on reload.
-      let updated: SlotEntry | null = null;
       setEntries((prev) =>
         prev.map((e) => {
           if (e.slot.id !== entry.slot.id) return e;
@@ -2053,14 +2072,10 @@ export function MultiPage() {
               // The quantized (unshifted) loop is the base every future phase derives from.
             },
           };
-          updated = next;
           return next;
         }),
       );
-      if (updated) {
-        const u: SlotEntry = updated;
-        persistMatchedState(u, u.isMatched ?? false, u.matchedBasePitch ?? 0);
-      }
+      persistSlotAfterCommit(entry.slot.id);
     }
     // Terse: the button it sits beside already says what was run, so the note only needs
     // to carry the outcome — and the skipped case is the only one worth interrupting for.
@@ -3955,10 +3970,16 @@ export function MultiPage() {
                 // still drifts if the loop is not a whole number of the anchor's bars.
                 // The note goes up AFTER the quantize, which writes one of its own: this
                 // button's outcome is the more specific of the two.
-                void stretchSlotToTempoAnchor(entry.slot.id, undefined, true).then((note) => {
+                void (async () => {
+                  const note = await stretchSlotToTempoAnchor(entry.slot.id, undefined, true);
+                  // Yield BEFORE quantizing — it enumerates from entriesRef, which is a
+                  // render behind right after the stretch. The other two callers of this
+                  // pair already wait; this one did not, so it quantized the pre-stretch
+                  // entry and read its relation from it.
+                  await new Promise((r) => setTimeout(r, 0));
                   quantizeAllToAnchorGrid(entry.slot.id);
                   if (note) setGridNote(note);
-                });
+                })();
               }}
               onStretchChange={(ratio) => { void handleStretchChange(entry.slot.id, ratio); }}
               stretch={entry.stretch}
