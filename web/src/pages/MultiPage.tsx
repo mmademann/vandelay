@@ -498,6 +498,40 @@ export function MultiPage() {
   }, [tempoAnchorId, anchorEffectiveBpm, entries, masterSettings.masterSpeed]);
 
   /**
+   * Re-derive the resolved relation for auto-matched slots after a reload.
+   *
+   * `effectiveRelation` is display state and is deliberately NOT persisted — only the
+   * explicit `tempoRelation` is, because a stored 1 reads as "always play at the anchor's
+   * tempo" and suppresses the octave fold. The cost is that an auto-matched slot comes back
+   * with `tempoRelation` undefined and so with `effectiveRelation` 1, while its restored
+   * stretch plays it at whatever Auto had picked: a slot running at 4x labelled itself
+   * "Tempo Matched" with the tick on "Same as anchor", and quantize read the same 1 when
+   * deciding whether the relation was grid-safe.
+   *
+   * Derived rather than stored, like `tempoOnGrid` above and for the same reason. Only
+   * matched slots are touched — on an unmatched slot Auto's pick is a proposal, not what is
+   * playing, and ticking its row would claim a match that has not happened.
+   */
+  useEffect(() => {
+    if (autoRelations.size === 0) return;
+    setEntries((prev) => {
+      let changed = false;
+      const next = prev.map((e) => {
+        if (e.tempoRelation !== undefined || e.loading) return e;
+        if (!tempoOnGrid.has(e.slot.id)) return e;
+        const auto = autoRelations.get(e.slot.id);
+        if (auto === undefined || Math.abs(auto - e.effectiveRelation) < 1e-6) return e;
+        changed = true;
+        return { ...e, effectiveRelation: auto };
+      });
+      // Same array back when nothing moved, or this effect's own dependencies change and it
+      // runs again forever.
+      return changed ? next : prev;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoRelations, tempoOnGrid]);
+
+  /**
    * One line saying what is actually matched, for the Match panel.
    *
    * Derived from the SAME values the per-slot badges read — `entry.isMatched` and
@@ -2501,7 +2535,12 @@ export function MultiPage() {
     // these first would lose them. The flavour sets them outright rather than only filling
     // in zeros — two suggestions that leave the tone alone sound like the same suggestion,
     // which is exactly what the list felt like. Undo puts the old values back.
-    for (const e of entriesRef.current) {
+    // Read from the updater, not from entriesRef: handleLockAll above rewrites effects on
+    // every slot it matches and there is no yield between it and this loop, so the ref can
+    // still hold the pre-match tone (invariant 17).
+    let committed: SlotEntry[] = [];
+    setEntries((prev) => { committed = prev; return prev; });
+    for (const e of committed) {
       const id = e.slot.id;
       const delayTime = c.delays.get(id);
       const tone = c.effects.get(id);
@@ -2522,11 +2561,14 @@ export function MultiPage() {
     // so it needs the matched timebase the steps above have just produced (invariants
     // 19/20). A slot the candidate does not phase is reset to the downbeat, not left where
     // a previous suggestion put it.
-    const pa = entriesRef.current.find((e) => e.slot.id === c.tempoAnchorId);
+    // Same reason, and it matters more here: the anchor's `stretch` sizes the bar every
+    // phase offset is measured in, and lock-all is what changed it.
+    setEntries((prev) => { committed = prev; return prev; });
+    const pa = committed.find((e) => e.slot.id === c.tempoAnchorId);
     const paBpm = pa?.detectedBpm;
     if (paBpm && paBpm > 0) {
       const ms = masterSettingsRef.current.masterSpeed ?? 1;
-      for (const e of entriesRef.current) {
+      for (const e of committed) {
         const want = c.phases.get(e.slot.id) ?? 0;
         const have = e.slot.phase ?? 0;
         const barSec = (60 / anchorBarGridBpm(paBpm, pa?.slot, pa?.stretch ?? 1, e.slot, ms)) * 4;

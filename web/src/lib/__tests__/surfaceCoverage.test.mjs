@@ -349,6 +349,20 @@ section("11. relation selection cannot be ambiguous");
   ok("the picker also receives the stored choice", /tempoRelation=\{entry\.tempoRelation\}/.test(multiPage),
      "without it the picker cannot tell an explicit 1:1 from Auto");
 
+  // ...and because it is display-only, a reload leaves it at 1 for every auto-matched slot
+  // while the restored stretch plays the slot at Auto's pick. A 4x slot read "Tempo Matched"
+  // with the tick on "Same as anchor". Re-derived, not persisted — persisting it would put a
+  // second relation field through saveSlotSettings, which is how the stored-1 bug above got
+  // in. Gated on tempoOnGrid: on an unmatched slot Auto's pick is a proposal, not the truth.
+  ok("the resolved relation is re-derived for auto-matched slots",
+     /if \(e\.tempoRelation !== undefined \|\| e\.loading\) return e;/.test(multiPage)
+       && /if \(!tempoOnGrid\.has\(e\.slot\.id\)\) return e;/.test(multiPage)
+       && /\}, \[autoRelations, tempoOnGrid\]\);/.test(multiPage),
+     "an auto-matched slot reloads claiming the anchor's tempo while playing at a multiple of it");
+  ok("the re-derivation returns the same array when nothing moved",
+     /return changed \? next : prev;/.test(multiPage),
+     "a new array would re-run the effect through its own dependencies forever");
+
   // Re-lock must not pass a relation override, or it overwrites the user's choice with
   // whatever the anchor currently implies — the opposite of what re-lock is for.
   const relock = fnBody(multiPage, "async function handleRelockStale");
@@ -705,6 +719,16 @@ section("12e-bis. no persist reads a value a setEntries updater assigns");
      + "effect sees still carries stretch 1. Writing there saved the 1 over the restored "
      + "ratio and the next load came up flat — which is what made a re-matched rack revert "
      + "however many times it was re-matched");
+  // The other half of the same rule: a READ after an await is no safer than a write. Both of
+  // these sit in handlePickSuggestion right after `await handleLockAll()`, which rewrites
+  // effects on every slot it matches and changes the anchor's stretch — and there is no yield
+  // between. Stale effects revert the tone matching just set; a stale anchor stretch sizes the
+  // bar wrongly, and every phase offset is measured in that bar (invariant 28a).
+  ok("the suggestion's effects and phase passes read committed state",
+     (multiPage.match(/setEntries\(\(prev\) => \{ committed = prev; return prev; \}\);/g) ?? []).length === 2
+       && /for \(const e of committed\) \{\n\s*const id = e\.slot\.id;/.test(multiPage)
+       && /const pa = committed\.find\(\(e\) => e\.slot\.id === c\.tempoAnchorId\);/.test(multiPage),
+     "entriesRef is a render behind and handleLockAll is what moved the values these read");
   ok("there is one after-commit helper and all three callers use it",
      /function persistSlotAfterCommit\(slotId: string\) \{\n\s*pendingPersistRef\.current\.add\(slotId\);/.test(multiPage)
        && (multiPage.match(/persistSlotAfterCommit\(/g) ?? []).length === 4,
@@ -1809,7 +1833,7 @@ section("12ah. Suggest ranks fit, and is honest that fit is not taste");
        && /loop\.start \* ratio/.test(multiPage),
      "the ranking works in source seconds, slot bounds are stretched — invariant 18");
   ok("delays are written after matching",
-     /await handleLockAll\(\);[\s\S]{0,500}const delayTime = c\.delays\.get\(id\);/.test(multiPage),
+     /await handleLockAll\(\);[\s\S]{0,900}const delayTime = c\.delays\.get\(id\);/.test(multiPage),
      "matching rewrites effects on the slots it touches, so delays written first are lost");
   ok("changing the keep-loops option discards the ranking",
      /function handleToggleKeepLoops\(\)[\s\S]{0,200}suggestionsRef\.current = \[\];/.test(multiPage),
