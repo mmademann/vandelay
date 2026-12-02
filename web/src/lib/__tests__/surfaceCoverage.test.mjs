@@ -887,9 +887,10 @@ section("12j. the sessions panel stays inside the window");
 section("12k. silent effect branches leave the render graph");
 {
   // Web Audio renders every node reachable from the destination, so a convolver at 0% wet
-  // costs the same as one at 100%. Each slot carried two reverbs, a 3s spring impulse and a
-  // throw reverb, all live regardless of their knobs — five slots exhausted the audio
-  // thread's budget and the rack went silent while the transport kept running.
+  // costs the same as one at 100%. Each slot carried two reverbs and a throw reverb, all
+  // live regardless of their knobs — five slots exhausted the audio thread's budget and the
+  // rack went silent while the transport kept running. (A 3s spring impulse per slot was the
+  // fourth; Big Knob, the only thing that drove it, has since been removed outright.)
   //
   // The reverb is the trap: in algorithmic mode Tone.Reverb at wet 0 passes the DRY signal,
   // so `algorithmic → algorithmicOut → gain` is the slot's only path to the master.
@@ -912,9 +913,6 @@ section("12k. silent effect branches leave the render graph");
   ok("the engine has one helper for parallel sends",
      /private static setSend\(/.test(engine) && /if \(live === was\) return was;/.test(engine),
      "redundant connect/disconnect calls on every knob turn are their own bug");
-  ok("the spring send follows Big Knob",
-     /slot\.springLive = MultiEngine\.setSend\(slot\.springWet, this\.master, wet > 0/.test(engine),
-     "a genuinely parallel send, so it is safe to drop — a 3s impulse per slot");
   ok("the throw tail starts disconnected",
      /throwReverb\.disconnect\(this\.master\);/.test(engine),
      "a Tone.Reverb per slot for a send that is idle almost always");

@@ -1050,7 +1050,7 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
                   ? "bg-foreground/10 text-foreground/86 ring-1 ring-foreground/30 animate-pulse"
                   : "bg-muted/80 text-foreground/70 hover:text-foreground hover:bg-muted",
               !buffer && "opacity-30 cursor-not-allowed")}
-            title="Throw — tape echo burst + spring reverb. Waits for the next percussive hit so it lands on the beat rather than on the click.">
+            title="Throw — echo burst + reverb tail. Waits for the next percussive hit so it lands on the beat rather than on the click.">
             {throwArmed ? "↯ Waiting…" : "↯ Throw"}
           </button>
           {/* Momentary, like Throw — held, not toggled. A chop is a gesture you play, and a
@@ -1840,13 +1840,6 @@ export function SlotStrip({ slot, title, buffer, presets, masterSpeed, detectedB
           displayValue={`${slot.effects.reverbDecay.toFixed(1)}s`} onChange={(v) => updateEffect({ reverbDecay: v })} />
         <Knob label="Bass" value={slot.effects.bassBoost} min={EFFECTS_LIMITS.bassBoost.min} max={EFFECTS_LIMITS.bassBoost.max} step={1} defaultValue={0} size={40}
           displayValue={`${slot.effects.bassBoost > 0 ? "+" : ""}${Math.round(slot.effects.bassBoost)}dB`} onChange={(v) => updateEffect({ bassBoost: v })} />
-        {/* Hidden from the rack, but the effects and their saved values are untouched —
-            uncomment to bring the knobs back.
-        <Knob label="S.Echo" value={slot.effects.spaceEchoWow ?? 0} min={0} max={1} step={0.01} defaultValue={0} size={40}
-          displayValue={`${Math.round((slot.effects.spaceEchoWow ?? 0) * 100)}%`} onChange={(v) => updateEffect({ spaceEchoWow: v })} />
-        <Knob label="B.Knob" value={slot.effects.bigKnobWet ?? 0} min={0} max={1} step={0.01} defaultValue={0} size={40}
-          displayValue={`${Math.round((slot.effects.bigKnobWet ?? 0) * 100)}%`} onChange={(v) => updateEffect({ bigKnobWet: v })} />
-        */}
         <Knob label="EQ Lo" value={slot.effects.eqLow ?? 0} min={-12} max={12} step={0.5} defaultValue={0} size={40}
           displayValue={`${(slot.effects.eqLow ?? 0) > 0 ? "+" : ""}${(slot.effects.eqLow ?? 0).toFixed(1)}dB`} onChange={(v) => updateEffect({ eqLow: v })} />
         <Knob label="EQ Mid" value={slot.effects.eqMid ?? 0} min={-12} max={12} step={0.5} defaultValue={0} size={40}

@@ -70,7 +70,7 @@ Decoded `AudioBuffer`s are **in-memory only** (per session). WAV bytes and metad
 | `engine` | Single track | `Player → Distortion → EQ → Delay → Reverb → Gain → destination` |
 | `mixEngine` | Per audio strip | Same chain → `Volume → PauseGain → master` |
 | `drumEngine` | Drums | Synths → separate kick/hat effect chains → master |
-| `multiEngine` | Per slot | `Player → Drive → Distortion → Makeup → EqLo → EqMid → EqHi → Bass → TapeDelay → DualReverb → Gain → Volume → master → Limiter → destination` (+ parallel: `springConvolver → springWet → master`; `throwSend → throwFilter → throwDelay → throwReverb → master`) |
+| `multiEngine` | Per slot | `Player → Drive → Distortion → Makeup → EqLo → EqMid → EqHi → Bass → TapeDelay → DualReverb → Gain → Volume → master → Limiter → destination` (+ parallel: `throwSend → throwFilter → throwDelay → throwReverb → master`) |
 
 Loop regions are managed in engine code, not via the player's native loop points. Pitch/speed go through **`playbackRateForEffects`** on `Tone.Player`.
 
@@ -83,7 +83,7 @@ default 700). Both dials are labelled Freq; they were both named `filterFreq` un
 collision made a grep in this area ambiguous. `sanitizeEffects` still reads the old
 `filterFreq`/`filterQ` once, so a slot saved before the rename keeps its sweep.
 
-**Multi effects**: `TapeDelay` (in `tapeDelay.ts`) replaces `FeedbackDelay` in the multi chain — adds a feedback lowpass filter + distortion + pitch-wobble LFO controlled by `spaceEchoWow` (S.ECHO knob). **Big Knob** (`bigKnobWet`) drives a parallel spring reverb send (`springConvolver → springWet → master`) tapped from the slot's gain output, independent of all other effects. **3-band EQ** (`eqLo/eqMid/eqHi`) sits pre-delay so echoes inherit the EQ'd tone. **Throw** (`throwSend → throwFilter → throwDelay → throwReverb → master`) is a momentary gated send per slot; throw character (delay + reverb settings) is global via `ThrowSettings` in `MultiMasterSettings`. The throw filter adds an env-swept resonant lowpass on the echoes.
+**Multi effects**: `TapeDelay` (in `tapeDelay.ts`) stands in for `FeedbackDelay` in the multi chain. It kept its name from the RE-201 emulation it used to be — a feedback lowpass, saturation and a wow LFO, all driven by the S.ECHO knob — and is now a plain feedback delay, because removing that knob left those three nodes permanently transparent in every slot. **3-band EQ** (`eqLo/eqMid/eqHi`) sits pre-delay so echoes inherit the EQ'd tone. **Throw** (`throwSend → throwFilter → throwDelay → throwReverb → master`) is a momentary gated send per slot; throw character (delay + reverb settings) is global via `ThrowSettings` in `MultiMasterSettings`. The throw filter adds an env-swept resonant lowpass on the echoes.
 
 **Lazy graph build**: audio context needs a user gesture. URL loads decode the buffer first; Tone graph builds on first Play (`ensureGraph` / `playAll`). **Re-apply settings after graph rebuild** (track switch, `engine.load`) or the chain stays at factory defaults.
 
@@ -171,8 +171,8 @@ web/src/
   mixStore.ts        Mix state
   audio/             Engines, offline render, encode
     multiEngine.ts  Per-slot playback engine (independent position tracking, effects, throw)
-    multiChain.ts   Multi effects chain factory (live + offline); TapeDelay wiring, spring reverb, 3-band EQ, Phaser, Chorus
-    tapeDelay.ts     TapeDelay class — filtered feedback + LFO wow (S.ECHO knob)
+    multiChain.ts   Multi effects chain factory (live + offline); TapeDelay wiring, 3-band EQ, Phaser, Chorus
+    tapeDelay.ts     TapeDelay class — feedback delay (the tape character went with S.ECHO)
     stretchBuffer.ts SoundTouch offline time stretch — length without pitch; pads then trims to flush the tail
     multiRecorder.ts Raw float capture of the master node — live takes, encoded via encodeExport
     renderMulti.ts  Offline render for / (multi) export
@@ -223,7 +223,7 @@ The π home link at the far left empties the rack — it navigates to a bare `/`
 - Footer: Play/Pause · Rewind · Throw · Chop · `↯ Pulse` · Screw · Reset / Presets (name · 💾 · [spacer] · ✕)
 - Pulse lane (only on slots with a pattern, under the waveform): Euclidean hit count · rotate ◀▶ · steps/bar · step cells (click toggles, alt-click switches hit/gate) · Bed · Tail
 
-`S.Echo` and `B.Knob` are commented out in `SlotStrip.tsx` — the effects still run, only the knobs are hidden. `+ GENRE` was removed from the transport.
+`S.Echo` and `B.Knob` are gone — see the gotcha below. `+ GENRE` was removed from the transport.
 
 **SlotPicker panel**: YouTube URL input (top) → Add button · Search input · Track list with stem buttons (Drums / Bass / Vocals / Other / Full track)
 
@@ -690,14 +690,20 @@ Traps that have each actually bitten:
 - **Delay re-syncs when the tempo moves** — `delayTime` is stored in seconds, so a tempo change silently stops it being the division it claims to be. `SlotStrip` watches `delayBpm` and re-derives the time from whichever division the value currently sits on. Only corrects values already within 5ms of a division, so a deliberately free delay is left alone.
 - **Delay time snaps to musical divisions** — `snapDelayToTempo()` rounds `delayTime` to the nearest division of the anchor's bar (`DELAY_DIVISIONS`, 0.06 through 16 beats, including dotted and triplet). **Labels are a plain beat count (`0.33`, `0.5`, `1`, `1.5`), not note values.** `1/8` is only a length if you read music — it means an eighth *note*, which is half a beat. Note names with spelled-out suffixes (`1/16 dot`, `1/8 trip`) were the previous attempt and still required decoding; numbers also make the uneven spacing visible. Arrow keys step by division *index* via `stepDelayDivision()` — a fixed seconds step is either too small to escape the current division (the snap pulls it back, so the key looks dead) or large enough to skip several.
 - **Three tempo props, three time domains** — getting these confused has caused the same bug twice. `anchorBpm` is the anchor's raw tempo, deliberately withheld from the anchor slot so its Snap uses its own; `gridBpm` is the *heard* tempo (raw × speed × master ÷ stretch) and drives **Delay**, because an echo happens in real time; `rawGridBpm` is the *file* tempo including the anchor and drives **Phase**, because loop bounds are buffer positions that playback rate does not move. Snap and quantize also work in file time. Using the heard tempo for Phase, or the raw tempo for Delay, is wrong by exactly the speed factor.
-- **S.ECHO (Space Echo) does nothing at Delay = 0** — it only modifies echo character (darkness per repeat, saturation, pitch wobble via LFO); it is not a sound source. "Delay" in the UI = `delayWet`.
-- **B.KNOB is fully independent** — taps from the slot's gain output (post all effects chain) as a parallel spring reverb send; no dependency on Delay, Reverb, or any other knob.
+- **S.ECHO and B.KNOB are removed, nodes and all.** They were hidden from the rack first and
+  the effects left running, which is the state to avoid: `GENRE_PRESETS` and
+  `RANDOMIZE_RANGES` still wrote them (`bigKnobWet` up to 0.6), so Suggest and Generate could
+  bury a slot in spring reverb with no visible control and nothing but Reset to undo it. Gone
+  from `EffectsState`, so a saved slot or preset holding one is ignored on load and loses the
+  field on its next save. `spaceEchoWow` was `TapeDelay`'s only input, so its feedback filter,
+  saturation and wow LFO went too, and the Throw panel's headings — which borrowed the two
+  knob names for throw's *own* delay and reverb — are now just `Delay` and `Reverb`.
 - **Named session load vs. per-slot autosave**: two separate systems. `pendingSessionSlotsRef` in `MultiPage.tsx` stages session slot data before navigation so the URL reconciler reads from the session snapshot, not per-slot autosave. `isReference` is stored in named sessions only, not per-slot autosave.
 - **Throw reverb decay changes require `reverb.generate()`** — debounced 300ms in `multiEngine.setThrowSettings`.
 - **youtu.be short-link parsing**: `extractVideoId()` in `SlotPicker.tsx` handles both `youtube.com/watch?v=ID` and `youtu.be/ID` formats.
 - **Viability map**: `viabilityMapRef` in `MultiPage` tracks `"trackId:stemName" → boolean` for whether a stem has meaningful audio (via `computeStemViability`). Used by `buildGenerateSlots` to skip dead stems. Populated lazily as stems load — absence means uncached (included), `false` means explicitly non-viable (skipped).
 - **`SlotStrip.update()` vs `onChange()`**: always call the local `update()` function (engine + state + persist) not `onChange()` directly (state only) when changing slot properties from within SlotStrip.
-- **`rawContext.createConvolver()` required in offline context**: always use `Tone.getContext().rawContext.createConvolver()`, not `Tone.getContext().createConvolver()`. The latter delegates silently in the live context but breaks in `Tone.Offline()`, so spring reverb drops from exports. See `multiChain.ts`.
+- **`rawContext.createConvolver()` required in offline context**: always use `Tone.getContext().rawContext.createConvolver()`, not `Tone.getContext().createConvolver()`. The latter delegates silently in the live context but breaks in `Tone.Offline()`, so a convolution reverb drops from exports. See `createDualReverb` in `reverbSlot.ts` — this is how the spring reverb, now removed, was found to be missing from every export.
 - **Tone.js context config is module-level in `multiEngine.ts`**: `Tone.setContext(new Tone.Context({ latencyHint: "playback", lookAhead: 0.3, updateInterval: 0.08 }))` runs before any imports that create nodes. Do not move it or duplicate it — must stay at the very top of that file.
 - **POST `/api/stems` returns 202 (not 200) when separation is needed**: blocks only for `extractAudio` (WAV download), then fires demucs in the background and returns immediately. Client polls `GET /api/stems/:id/status` every 2s. Returns 200 with full data only when already fully cached.
 - **Multi state backup**: `buildExport(masterSettings)` + `saveExportToServer()` in `multiExport.ts` snapshot all localStorage multi keys to `multi-state.json` at repo root. Auto-fires on page unmount (if any slots loaded). Import via Sessions panel `↑ Import` button — writes localStorage then syncs live React state.

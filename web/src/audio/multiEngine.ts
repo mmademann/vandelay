@@ -4,7 +4,7 @@ import * as Tone from "tone";
 // Must run before any Tone nodes are created (module-level).
 Tone.setContext(new Tone.Context({ latencyHint: "playback", lookAhead: 0.3, updateInterval: 0.08 }));
 
-import { disposeDualReverb, synthesizeSpringImpulse } from "./reverbSlot";
+import { disposeDualReverb } from "./reverbSlot";
 import { createMultiEffectsChain, applyMultiEffectsChain, type MultiEffectsChain } from "./multiChain";
 import type { MultiSlot, MultiMasterSettings, ThrowSettings, ChopMode } from "../lib/multiSettings";
 import { DEFAULT_THROW_SETTINGS, DEFAULT_CHOP_SETTINGS } from "../lib/multiSettings";
@@ -49,9 +49,7 @@ function phaseOffsetSec(phase: number, barSec: number, loopDur: number): number 
 interface RuntimeSlot extends MultiSlot {
   /** Anchor bar length in this slot's buffer seconds — set by the UI, used for Phase. */
   phaseBarSec?: number;
-  /** Whether the spring send is currently wired to master — see MultiEngine.setSend. */
-  springLive?: boolean;
-  /** Same, for the throw send's reverb tail. */
+  /** Whether the throw send's reverb tail is wired to master — see MultiEngine.setSend. */
   throwLive?: boolean;
   /** Pending disconnect of that tail, once the echoes have rung out. */
   throwTailTimer?: ReturnType<typeof setTimeout> | null;
@@ -62,9 +60,6 @@ interface RuntimeSlot extends MultiSlot {
   player: Tone.Player;
   chain: MultiEffectsChain;
   volume: Tone.Volume;
-  // Spring reverb (Big Knob)
-  springConvolver: ConvolverNode;
-  springWet: Tone.Gain;
   // Throw parallel send
   throwSend: Tone.Gain;
   throwFilter: Tone.Filter;
@@ -299,21 +294,6 @@ class MultiEngine {
     const volume = new Tone.Volume(slot.gain).connect(this.master);
     const chain = await createMultiEffectsChain(volume);
 
-    // Spring reverb (Big Knob) — taps from volume output
-    const sampleRate = Tone.getContext().sampleRate;
-    const springIR = synthesizeSpringImpulse(sampleRate);
-    const springConvolver = Tone.getContext().rawContext.createConvolver();
-    springConvolver.normalize = false;
-    springConvolver.buffer = springIR;
-    const springLp = Tone.getContext().rawContext.createBiquadFilter();
-    springLp.type = "lowpass";
-    springLp.frequency.value = 3200;
-    springLp.Q.value = 0.5;
-    const springWet = new Tone.Gain(0).connect(this.master);
-    volume.connect(springConvolver);
-    springConvolver.connect(springLp);
-    springLp.connect(springWet.input);
-
     // Throw parallel send — gate at INPUT so echoes blast in and ring out naturally.
     // signal path: volume → throwSend (gate) → throwFilter (env sweep) → throwDelay → throwReverb → master
     const ts = this.masterSettings.throwSettings;
@@ -360,21 +340,14 @@ class MultiEngine {
     player.playbackRate = slotPlaybackRate(slot, this.masterSettings.masterSpeed);
 
     applyMultiEffectsChain(chain, slot.effects);
-    const springOn = (slot.effects.bigKnobWet ?? 0) > 0;
-    springWet.gain.value = slot.effects.bigKnobWet ?? 0;
-    // Built connected, so drop it straight back out when the knob is at zero.
-    if (!springOn) springWet.disconnect(this.master);
     const runtime: RuntimeSlot = {
       ...slot,
-      springLive: springOn,
       throwLive: false,
       loopStart: safeLoopStart,
       loopEnd: safeLoopEnd,
       player,
       chain,
       volume,
-      springConvolver,
-      springWet,
       mainGate,
       chopGate,
       chopPlayer: null,
@@ -518,8 +491,6 @@ class MultiEngine {
     disposeDualReverb(slot.chain.reverbs);
     slot.chain.reverbBypass.disconnect(); slot.chain.reverbBypass.dispose();
     slot.chain.gain.disconnect(); slot.chain.gain.dispose();
-    try { slot.springConvolver.disconnect(); } catch { /* ignore */ }
-    slot.springWet.disconnect(); slot.springWet.dispose();
     slot.throwReverb.disconnect(); slot.throwReverb.dispose();
     slot.throwDelay.disconnect(); slot.throwDelay.dispose();
     slot.throwFilter.disconnect(); slot.throwFilter.dispose();
@@ -644,11 +615,6 @@ class MultiEngine {
     }
     if (patch.effects !== undefined) {
       applyMultiEffectsChain(slot.chain, slot.effects);
-      const wet = slot.effects.bigKnobWet ?? 0;
-      slot.springWet.gain.value = wet;
-      if (this.master) {
-        slot.springLive = MultiEngine.setSend(slot.springWet, this.master, wet > 0, slot.springLive ?? true);
-      }
     }
   }
 
@@ -668,9 +634,9 @@ class MultiEngine {
    * Keep a parallel send out of the render graph while it is silent.
    *
    * Web Audio processes every node reachable from the destination, so a convolver at 0% wet
-   * costs exactly as much as one at 100%. Each slot carries a 3-second spring impulse and a
-   * throw reverb it may never use; five slots was enough to blow the audio thread's budget
-   * and the whole rack went silent while the transport kept running.
+   * costs exactly as much as one at 100%. Each slot carries a throw reverb it may never
+   * use; five slots was enough to blow the audio thread's budget and the whole rack went
+   * silent while the transport kept running.
    *
    * The gain is already 0 either side of this, so connecting and disconnecting is inaudible.
    */
@@ -1485,7 +1451,7 @@ class MultiEngine {
   getSlot(id: string): MultiSlot | null {
     const slot = this.slots.get(id);
     if (!slot) return null;
-    const { player: _p, chain: _c, volume: _v, springConvolver: _sc, springWet: _sw,
+    const { player: _p, chain: _c, volume: _v,
             throwSend: _ts, throwFilter: _tf, throwDelay: _td, throwReverb: _tr,
             throwActive: _ta, throwTimer: _tt,
             startedAt: _s, startOffset: _o, playing: _pl, ...data } = slot;
@@ -1494,7 +1460,7 @@ class MultiEngine {
 
   getAllSlots(): MultiSlot[] {
     return Array.from(this.slots.values()).map(
-      ({ player: _p, chain: _c, volume: _v, springConvolver: _sc, springWet: _sw,
+      ({ player: _p, chain: _c, volume: _v,
          throwSend: _ts, throwFilter: _tf, throwDelay: _td, throwReverb: _tr,
          throwActive: _ta, throwTimer: _tt,
          startedAt: _s, startOffset: _o, playing: _pl, ...data }) => data
@@ -1689,8 +1655,6 @@ class MultiEngine {
       disposeDualReverb(slot.chain.reverbs);
       slot.chain.reverbBypass.disconnect(); slot.chain.reverbBypass.dispose();
       slot.chain.gain.disconnect(); slot.chain.gain.dispose();
-      try { slot.springConvolver.disconnect(); } catch { /* ignore */ }
-      slot.springWet.disconnect(); slot.springWet.dispose();
       slot.throwReverb.disconnect(); slot.throwReverb.dispose();
       slot.throwDelay.disconnect(); slot.throwDelay.dispose();
       slot.throwFilter.disconnect(); slot.throwFilter.dispose();

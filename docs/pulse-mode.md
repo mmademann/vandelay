@@ -109,8 +109,10 @@ The pulse is built at the front of the chain, where `mainGate` / `chopGate` alre
 Player ┬→ mainGate ┐
        └→ chopGate ┴→ Drive → Distortion → Makeup → Eq(Lo/Mid/Hi) → Bass
                       → TapeDelay → DualReverb → Gain → Volume → master → Limiter
-                                                   └→ spring send (B.Knob)
 ```
+
+(The parallel spring send off Gain was in this diagram until Big Knob, the only control that
+drove it, was removed.)
 
 So the slot's existing Reverb, Decay, Delay, D.Time and D.Feedbk knobs land **on the pulse**,
 and every hit rings out past its own step. That tail is most of the Yoshimura and Isham sound,

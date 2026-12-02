@@ -3,7 +3,6 @@ import { EFFECTS_LIMITS, type EffectsState } from "../store";
 import {
   createDualReverb,
   applyDualReverb,
-  synthesizeSpringImpulse,
   type DualReverbNodes,
 } from "./reverbSlot";
 import { applyBassBoost, createBassChain, type BassChain } from "./graph";
@@ -99,25 +98,6 @@ export async function createOfflineMultiEqChain(
   reverbs.convDry.gain.value = 0;
   reverbs.convWet.gain.value = 0;
 
-  // Spring reverb (Big Knob) — parallel from gain to output
-  const bigWet = clamp(effects.bigKnobWet ?? 0, 0, 1);
-  if (bigWet > 0) {
-    const sampleRate = Tone.getContext().sampleRate;
-    const springIR = synthesizeSpringImpulse(sampleRate);
-    const springConvolver = Tone.getContext().rawContext.createConvolver();
-    springConvolver.normalize = false;
-    springConvolver.buffer = springIR;
-    const springLp = Tone.getContext().rawContext.createBiquadFilter();
-    springLp.type = "lowpass";
-    springLp.frequency.value = 3200;
-    springLp.Q.value = 0.5;
-    const springWet = new Tone.Gain(bigWet).connect(output);
-    gain.connect(springConvolver);
-    springConvolver.connect(springLp);
-    springLp.connect(springWet.input);
-  }
-
-  // TapeDelay (Space Echo) — LFO runs natively in Tone.Offline so wow bakes in
   const delay = new TapeDelay(reverbs.algorithmic, {
     delayTime: clamp(effects.delayTime, EFFECTS_LIMITS.delayTime.min, EFFECTS_LIMITS.delayTime.max),
     feedback: clamp(effects.delayFeedback, EFFECTS_LIMITS.delayFeedback.min, EFFECTS_LIMITS.delayFeedback.max),
@@ -125,7 +105,6 @@ export async function createOfflineMultiEqChain(
   });
   delay.connect(reverbs.convInput);
   delay.connect(reverbs.convDry);
-  delay.setWow(clamp(effects.spaceEchoWow ?? 0, 0, 1));
 
   const bassShelf = new Tone.Filter({ type: "lowshelf", frequency: 200, gain: effects.bassBoost }).connect(delay.input);
   const bassSubFilter = new Tone.Filter({ type: "lowpass", frequency: 120, rolloff: -24 });
@@ -184,7 +163,6 @@ export function applyMultiEffectsChain(chain: MultiEffectsChain, e: EffectsState
   chain.delay.delayTime.value = clamp(e.delayTime, EFFECTS_LIMITS.delayTime.min, EFFECTS_LIMITS.delayTime.max);
   chain.delay.feedback.value = clamp(e.delayFeedback, EFFECTS_LIMITS.delayFeedback.min, EFFECTS_LIMITS.delayFeedback.max);
   chain.delay.wet.value = clamp(e.delayWet, EFFECTS_LIMITS.delayWet.min, EFFECTS_LIMITS.delayWet.max);
-  chain.delay.setWow(clamp(e.spaceEchoWow ?? 0, 0, 1));
   chain.eqLo.gain.value = clamp(e.eqLow ?? 0, EFFECTS_LIMITS.eqLow.min, EFFECTS_LIMITS.eqLow.max);
   chain.eqMid.gain.value = clamp(e.eqMid ?? 0, EFFECTS_LIMITS.eqMid.min, EFFECTS_LIMITS.eqMid.max);
   chain.eqHi.gain.value = clamp(e.eqHigh ?? 0, EFFECTS_LIMITS.eqHigh.min, EFFECTS_LIMITS.eqHigh.max);

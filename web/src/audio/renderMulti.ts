@@ -77,11 +77,8 @@ export async function renderMulti(opts: RenderMultiOptions): Promise<Blob> {
 
   const totalDuration = masterLoopLength * loopCount;
 
-  // Include Big Knob spring decay (~3s) if any slot uses it
-  const hasBigKnob = activeSlots.some((s) => (s.effects.bigKnobWet ?? 0) > 0);
   const tail = Math.min(
     Math.max(
-      hasBigKnob ? 3 : 0,
       // A pattern's last notes ring past the final loop pass by their own release. Without
       // this the export cuts them mid-decay, which is audible as the file ending early.
       ...activeSlots.map((s) => (s.pulse?.on ? s.pulse.release : 0)),

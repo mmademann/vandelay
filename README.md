@@ -93,10 +93,8 @@ per slot.
 - **Gain, Speed, Pitch, Reverb** (decay + wet), **Delay** (time + feedback + wet), **Bass, Grit, Phaser, Chorus, EQ Lo/Mid/Hi**
 - **Delay time snaps to the grid** — rounded to musical divisions of the anchor's bar, labelled as a plain beat count, and re-derived when the tempo moves.
 - **EQ Lo / Mid / Hi** — 3-band EQ (low shelf 100Hz, peaking 1kHz, high shelf 6kHz), ±12dB each, applied pre-delay/reverb so echoes inherit the EQ tone.
-- **S.ECHO** (Space Echo) — tape wow/flutter character on the delay: wobbles pitch of each echo, darkens and saturates the feedback. Requires Delay wet > 0 to have any effect.
-- **B.KNOB** (Big Knob) — parallel spring reverb send, independent of all other effects.
-- S.ECHO and B.KNOB still run, but **their knobs are currently hidden** in the slot strip.
-- **THROW** — momentary per-slot button that blasts the slot through a Space Echo + spring reverb burst. Throw character is set globally in the Throw panel.
+- **THROW** — momentary per-slot button that blasts the slot through an echo + reverb burst. Throw character is set globally in the Throw panel.
+- **S.ECHO** (tape wow) and **B.KNOB** (spring reverb) were removed. Settings saved under them are ignored and dropped on the next save.
 
 ### Playing it
 

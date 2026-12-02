@@ -65,7 +65,7 @@ function ThrowPanel({
       {/* Delay knobs */}
       <div className="flex flex-col gap-2">
         <div className="text-[9px] uppercase tracking-widest text-foreground/48 border-b border-border/45 pb-1">
-          Space Echo (Delay)
+          Delay
         </div>
         <div className="flex gap-4 flex-wrap">
           <Knob label="D.Time" value={settings.delayTime} min={0.05} max={2} step={0.01} defaultValue={0.25}
@@ -83,7 +83,7 @@ function ThrowPanel({
       {/* Reverb knobs */}
       <div className="flex flex-col gap-2">
         <div className="text-[9px] uppercase tracking-widest text-foreground/48 border-b border-border/45 pb-1">
-          Big Knob (Spring Reverb)
+          Reverb
         </div>
         <div className="flex gap-4 flex-wrap">
           <Knob label="Decay" value={settings.reverbDecay} min={0.1} max={8} step={0.1} defaultValue={3.5}
@@ -1456,7 +1456,7 @@ export function MultiTransport({ masterSettings, slotCount, referenceSlotId, act
                   ? "bg-foreground/15 text-foreground ring-1 ring-foreground/40"
                   : "bg-muted/80 text-foreground/70 hover:text-foreground hover:bg-muted",
                               )}
-                              title="Configure Throw character — delay time, feedback, spring reverb"
+                              title="Configure Throw character — delay time, feedback, reverb"
                             >
                               ↯ Throw
                             </button>

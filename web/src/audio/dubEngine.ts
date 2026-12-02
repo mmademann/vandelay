@@ -34,8 +34,6 @@ export const DRY_EFFECTS: EffectsState = {
   bassBoost: 0,
   gain: 1,
   grit: 0,
-  spaceEchoWow: 0,
-  bigKnobWet: 0,
   // Every remaining EffectsState field, listed even where the value is the obvious zero.
   //
   // These were missing, and the field being optional meant TypeScript never said so. The
