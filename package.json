@@ -9,9 +9,11 @@
 	"scripts": {
 		"dev": "concurrently -n server,web -c blue,magenta \"npm:dev -w server\" \"npm:dev -w web\"",
 		"build": "npm run build -w server && npm run build -w web",
-		"start": "npm run start -w server"
+		"start": "npm run start -w server",
+		"drive": "node .claude/skills/run/drive.mjs"
 	},
 	"devDependencies": {
-		"concurrently": "^9.0.1"
+		"concurrently": "^9.0.1",
+		"playwright-core": "^1.65.1"
 	}
 }

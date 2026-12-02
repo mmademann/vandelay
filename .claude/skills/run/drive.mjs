@@ -14,8 +14,9 @@ import os from "node:os";
 import path from "node:path";
 
 /**
- * playwright-core is intentionally not a repo dependency, so it lives out of tree. ESM
- * ignores NODE_PATH, hence the explicit search rather than a bare specifier.
+ * playwright-core is a root devDependency, so the bare specifier resolves after a plain
+ * `npm install`. The other two entries are legacy: an explicit override, and the old
+ * out-of-tree install this used to require. ESM ignores NODE_PATH, hence the explicit list.
  */
 async function loadChromium() {
   const tries = [
@@ -26,7 +27,7 @@ async function loadChromium() {
   for (const t of tries) {
     try { return (await import(t)).chromium; } catch { /* next */ }
   }
-  throw new Error("playwright-core not found — see skills/run/SKILL.md for the install line");
+  throw new Error("playwright-core not found — run `npm install` at the repo root");
 }
 const STARTED = Date.now();
 const chromium = await loadChromium();

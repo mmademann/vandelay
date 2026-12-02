@@ -39,21 +39,22 @@ and wipes the audio session. Finish driving before you edit.
 
 ## Drive it
 
-`playwright-core` is deliberately **not** a repo dependency — this is a personal local app
-and `package.json` should stay clean. Install it out of tree:
+`playwright-core` is a root devDependency, so `npm install` at the repo root is the whole
+setup. From the repo root:
 
 ```bash
-S=/tmp/vandelay-drive
-mkdir -p $S && (cd $S && npm init -y >/dev/null && npm i playwright-core)
-node skills/run/drive.mjs --shots /tmp/vandelay-shots     # run from the repo root
+npm run drive -- --shots /tmp/vandelay-shots
 ```
 
-`drive.mjs` finds that install on its own (`$PLAYWRIGHT_CORE`, then a bare specifier, then
-the path above). ESM ignores `NODE_PATH`, so pointing at it that way silently fails.
+It used to live out of tree at `/tmp/vandelay-drive`, which kept `package.json` minimal but
+left the dependency recorded nowhere but this file. `drive.mjs` still checks
+`$PLAYWRIGHT_CORE` and that old path as fallbacks. ESM ignores `NODE_PATH`, so pointing at an
+install that way silently fails — hence the explicit list rather than a bare import.
 
 `drive.mjs` loads two real stems, pins a tempo anchor, plays, applies Phase and Move,
-rewinds, mutes/unmutes, runs Match Tempos, and screenshots each stage. It prints JSON:
-per-step ok/FAILED, a position readout per slot, and every page error and 4xx.
+rewinds, mutes/unmutes, runs Match Tempos, fires Pulse, renders an export and reloads twice
+to confirm a stretch persisted. It screenshots each stage and prints JSON: per-step
+ok/FAILED, a position readout per slot, and every page error and 4xx.
 
 Flags: `--slots "id:drums,id:bass"` (default: first two tracks from
 `GET /api/stems/library`), `--url`, `--api`, `--shots`.
