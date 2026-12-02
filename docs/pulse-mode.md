@@ -4,7 +4,11 @@ A per-slot step sequencer that **re-plays note-length slices of a stem on the ra
 so a dulcimer, autoharp or Juno recording becomes a pulsing, interlocking part. You set it up
 once and it runs itself: no held buttons, it saves with the session and it renders in exports.
 
-Draft for review — nothing below is built yet.
+**Status: built, all five phases.** This document is the spec it was built from, kept because
+the reasoning behind each decision is worth more than a feature list. Where the build
+disagreed with the spec, the spec has been corrected and the reason noted — those are the
+interesting parts. For the invariants that must not be broken, see `CLAUDE.md` 39; for the
+shipped data shape, `pulse.ts` is authoritative.
 
 ## What it is, and what it is not
 
@@ -30,7 +34,7 @@ of them need a drum, because the pulse comes from **re-attack and amplitude**, n
 
 | Reference | What you hear | The mechanism to build |
 | --- | --- | --- |
-| Reich, Six Marimbas | One figure played against itself, voices sliding apart and meeting again | One source cloned into several slots at even phase offsets, one voice drifting a fraction of a step per loop pass |
+| Reich, Six Marimbas | One figure played against itself, voices sliding apart and meeting again | One source cloned into several slots at even phase offsets, one voice drifting a fraction of a step per bar |
 | Reich, Music for 18 Musicians | Interlocking figures in different registers, whole sections breathing in and out | Patterns rotated per voice, each voice in its own EQ band, a slow gain envelope over 8–32 bars |
 | Mark Isham, Sympathy and Acknowledgement | Sustained material made rhythmic, no percussion | Retriggered slices with a long release, so each note overlaps the next |
 | Hiroshi Yoshimura, Feel | Sparse repeated notes, long decays, almost no change | A sparse pattern, long release, delay and reverb *after* the slice so each note rings out |
@@ -79,10 +83,10 @@ each slice start to the nearest detected attack, so a hit begins on the pluck ra
 0.03 s before it. This is the "deconstruct the source" idea, and it is what keeps hits clean
 on material that is not perfectly on the grid.
 
-**Pitch as scale degrees.** A step can carry a degree offset — "the fifth, an octave down" —
-played by rate or detune. Reuse the hardware sequencer's approach (invariant 38): degrees, not
-notes, so a figure follows the key anchor and cannot play a wrong note. `tonicOf`, never
-`rootSemitone`, which folds A minor to C.
+**Pitch as degrees.** A step can carry a degree offset, played by rate. The spec reused the
+hardware sequencer's scale degrees (invariant 38) — *built, and corrected*: on slices of a
+finished record the shifts must be octaves, fifths and fourths only, never scale steps. See
+"What the build changed".
 
 ## Gate: the cheap step type
 
@@ -152,8 +156,8 @@ scheduled); letting go resumes it at the step the grid has reached, since the ma
 was never moved.
 
 **`enterAtBar` counts from the transport**, not from a slot: the engine records when Play All
-started and divides by the anchor's heard bar length. A slot added to a running rack therefore
-enters on the rack's bar count, not on its own age.
+started and divides by the anchor's heard bar length. *Built and then switched off* — the
+field is stored, nothing acts on it. See "What the build changed".
 
 ## Data shape
 
@@ -174,7 +178,8 @@ interface PulseSettings {
                                //      level a gate step closes to. 0 = pulses alone.
   rotate: number;              // whole steps the pattern is rotated by
   rotateEveryBars: number;     // 0 = never
-  drift: number;               // steps per loop pass, signed; 0 = off
+  drift: number;               // steps per BAR, signed, wrapped into one pattern
+                               //      length; 0 = off
   breathe: { bars: number; depth: number; offsetBars: number } | null;
   enterAtBar: number;          // 0 = immediately
   jitter: number;              // 0–1 micro-timing and level humanise
@@ -224,15 +229,15 @@ So a rack does not repeat. The first two cost nothing to run:
    against the audio for free — no drift setting, no stretch.
 2. **Unequal cells.** Loop 3 beats against 4 at the same tempo: they slide and realign after
    12. The phasing effect without the artefacts the 3:4 tempo relation brings.
-3. **Phase drift.** The slot's phase advances `drift` steps on every loop pass. Piano Phase,
-   exactly; the engine already re-anchors on each wrap.
+3. **Phase drift.** The figure is displaced by `drift` steps per bar, wrapped into one
+   pattern length. Piano Phase, exactly; the engine already re-anchors on each wrap.
 4. **Rotation.** The pattern rotates a step every `rotateEveryBars`, so the figure evolves
    rather than only its position.
 5. **Breathe.** A slow gain envelope, 8–32 bars, with a per-slot offset so voices swell in and
    out at different times. This is the long pulse in Music for 18 Musicians and most of what
    Yoshimura and Isham are doing; without it a rack is propulsive but static.
-6. **Staggered entry.** `enterAtBar` per slot, so voices arrive one at a time. One number, and
-   it is the Reich canon form.
+6. **Staggered entry.** `enterAtBar` per slot, so voices arrive one at a time. The Reich canon
+   form — and the one item on this list that did not survive use.
 
 ## Generation, and keeping it out of the mud
 
@@ -288,16 +293,51 @@ Labelling follows the rules the app already holds to: one number per control, no
 readouts, and name what you hear rather than the mechanism — "Tail" and "Swell", not "release"
 and "LFO period".
 
-## Build order
+## Build order — all five shipped
 
 1. **Hit + Gate together** — eight-voice pool, straight slices, onset snapping via `findHits`,
    one gate with a bed floor, Euclidean generator, rotation per slot, band split, Chop
-   precedence, and offline parity. This is the feature; everything else is
-   movement on top of it. Two sessions, realistically.
+   precedence, and offline parity. This was the feature; everything else is movement on top
+   of it.
 2. **Figure mode + accents + degrees** — rearranging the cell, and pitch per step.
-3. **Unequal cells + drift** — loop length in beats, phase drift per loop pass.
-4. **Breathe + staggered entry** — the long pulse, and voices arriving one at a time.
-5. **Transient density** — score the library, wire it into the picker and Generate.
+3. **Unequal cells + drift** — loop length in beats, drift per bar.
+4. **Breathe + staggered entry** — the long pulse. Staggered entry was built and then
+   **switched off**: see the entry note below.
+5. **Transient density** — scores the library and drives `↯ Pulse Rack` and Generate.
+
+## What the build changed
+
+Each of these overrides something above, and each is in the code with its reasoning.
+
+- **Entry delays are not honoured.** `enterAtBar` is still stored so a saved pattern does not
+  lose it, but nothing acts on it. A bar at these tempos is six seconds or more, so "enter at
+  bar 4" is a stem silent for half a minute after every Play All and every rewind — which
+  reads as a broken transport, not an arrangement. Offset *swells* still stagger the rack.
+- **Degrees are octaves, fifths and fourths, not a scale.** `DEGREE_SHIFTS`, weighted toward
+  the unison and the octaves. The spec borrowed the hardware sequencer's scale-degree rule
+  (CLAUDE.md 38), and that is right for single notes and wrong here: a slice of a finished
+  record is already a chord in the track's key, and moving a chord by a scale step moves it
+  to a different chord — a C major slice up three semitones is E flat major. That is why the
+  first version sounded dissonant on everything.
+- **`makeFigure` notes sound four steps, not one**, and it picks five hits rather than four.
+  At x4 a step is about thirty milliseconds of tape; one step per note is a stutter of
+  fragments too short to be notes. The pattern's own spacing still decides when the next note
+  lands, so this lengthens notes without making them denser.
+- **The swell starts at the top.** A cosine beginning at its trough fades a stem in from near
+  silence on every Play All, which on a rack with the bed at zero reads as Play All not
+  working.
+- **`PULSE_CELL_BEATS` runs to 64**, not 8. The long end matters as much as the odd one: a
+  sixteen-bar loop is long enough that the source develops — a chord change, a phrase — under
+  a figure repeating every bar, which is the difference between a loop and a piece of music.
+- **Auto-gain was removed and the gain knob raised to +28dB.** `computeAutoGain` set a level
+  per slot from the buffer; defensible on paper, wrong in use — every stem arrived at a number
+  nobody chose, and where level is the difference between a pulse and a wash, an invisible
+  per-stem offset is something to undo before anything else can be judged.
+- **The per-slot `↯ Pulse` button matches before it patterns**, keys then tempos then the
+  figure, so one press joins a stem to the rack. A pattern is steps of the *anchor's* bar, so
+  patterning an unmatched stem gives a figure counted in a bar that stem does not play.
+- **The export runs on past the last loop pass by the longest release**, or a pattern's final
+  notes are cut mid-decay and the file sounds like it ends early.
 
 ## Decisions
 
@@ -320,6 +360,10 @@ Settled, with the reason being how each one sounds. All are defaults you can ove
 - **Pulse mode sets the EQ bands itself**, as broad tilts rather than surgical cuts, written
   onto the visible dials so they can be seen and overridden. Three voices in one band is the
   mud.
-- **Drift runs unbounded**, slowly — around 1/32 of a step per loop pass. Piano Phase works
-  because the voice walks all the way around and arrives back at unison; wrapping at a bar
-  caps the journey.
+- **Drift walks all the way round, then wraps at one pattern length.** The spec said
+  unbounded, and that shipped and was wrong: drift is proportional to how long the transport
+  has been running, so 0.5 steps a bar is 3%, which after an hour schedules notes two minutes
+  into the future — or with a negative drift two minutes into the past, where every note
+  clamps to `now` and the pattern collapses into a buzz. Wrapping at one *pattern* length
+  still gives the Piano Phase journey (out of alignment, round, back to unison); wrapping at
+  a *bar*, which the spec was arguing against, would be the thing that caps it.

@@ -145,7 +145,7 @@ Separate from key matching and deliberately orthogonal to it: **key matching mov
 - **`multiEngine.swapBuffer(id, buffer, ratio)`** installs a stretched buffer and rescales loop bounds *and* playhead by the same ratio. `ratio` is relative to what the engine currently holds, not to the source.
 - **Match Tempos** = stretch every non-anchor slot to the anchor's BPM, then `quantizeAllToAnchorGrid()` rounds every loop (anchor included) to whole bars of the anchor's grid. Rate alone still drifts: a 3.8-bar loop and a 4-bar loop pull apart every pass however well their tempos agree. The per-slot Match Tempo button runs the same two steps via `quantizeAllToAnchorGrid(slotId)`.
 - **Effective (heard) tempo**: `anchorEffectiveBpm = rawBpm × rate / stretch`, where `rate` folds in Speed, pitch-when-unlinked, and master speed. This — not the raw detected BPM — is what slaves match to and what the delay grid uses. Riding the anchor's Speed knob changes it, which is why that now marks slaves stale.
-- **Tempo relation** (`slot.tempoRelation`, persisted): the slot's tempo as a multiple of the anchor's heard tempo — `TEMPO_RELATIONS` in `loopSnap.ts` is the ladder, ordered slow→fast: `Slower 4× / 2× / a bit (¾)` · `Same as anchor` · `Faster a bit (1⅓) / 2× / 4×`. Labels lead with the direction and carry the resulting BPM; ratio notation (`3:4`) and musician's terms (`half time`) were both tried and both make you stop and decode. **`tempoRelation` undefined means "auto", which is NOT the same as `1`** — a stored 1 reads as "always play at the anchor's tempo" and suppresses the octave fold, so a ratio of 1.86 that should fold to 0.93 ships as 1.86 (audibly double speed). `effectiveRelation` on the entry is the resolved value for display; only `tempoRelation` persists. Auto is what Match Tempos picks; a select beside the tempo button chooses it directly (arrows were tried and read as a mystery — you cannot see the next value, and half the ladder is polymetric). This exists because beat detection routinely lands on the wrong multiple — it is the ÷2/×2 button every DJ tool ships. A stepped slot keeps its relation across re-matches and re-locks; stale detection compares against the *chosen* relation, so half-time is not instantly dragged back to `1:1`. `gridSafe` marks the relations whose bar stays a whole multiple of the anchor's. `3:4` and `4:3` are polymetric, so `quantizeAllToAnchorGrid` **skips them** (`isGridSafeRelation`) and names them in the grid chip as `off-grid by choice` — rounding a slot to a bar it does not share produces a loop that is not a whole number of *its* bars and never repeats cleanly.
+- **Tempo relation** (`slot.tempoRelation`, persisted): the slot's tempo as a multiple of the anchor's heard tempo — `TEMPO_RELATIONS` in `loopSnap.ts` is the ladder, ordered slow→fast: `Slower 4× / 2× / a bit (¾)` · `Same as anchor` · `Faster a bit (1⅓) / 2× / 4×`. Labels lead with the direction and carry the resulting BPM; ratio notation (`3:4`) and musician's terms (`half time`) were both tried and both make you stop and decode. **`tempoRelation` undefined means "auto", which is NOT the same as `1`** — a stored 1 reads as "always play at the anchor's tempo" and suppresses the octave fold, so a ratio of 1.86 that should fold to 0.93 ships as 1.86 (audibly double speed). `effectiveRelation` on the entry is the resolved value for display; only `tempoRelation` persists, and **it is re-derived after a reload, never stored**. An auto-matched slot comes back with `tempoRelation` undefined and so with `effectiveRelation` 1, while its restored stretch plays it at whatever Auto picked — a slot running at 4x labelled itself `Tempo Matched` with the tick on `Same as anchor`, and quantize read the same 1 when deciding whether the relation was grid-safe. An effect on `[autoRelations, tempoOnGrid]` re-resolves it once the anchor's tempo is known, returning the same array when nothing moved so it cannot re-run through its own dependencies. Persisting it instead would put a second relation field through `saveSlotSettings`, which is how the stored-1 bug above got in. It is gated on `tempoOnGrid`: on an unmatched slot Auto's pick is a proposal, not what is playing. Auto is what Match Tempos picks; a select beside the tempo button chooses it directly (arrows were tried and read as a mystery — you cannot see the next value, and half the ladder is polymetric). This exists because beat detection routinely lands on the wrong multiple — it is the ÷2/×2 button every DJ tool ships. A stepped slot keeps its relation across re-matches and re-locks; stale detection compares against the *chosen* relation, so half-time is not instantly dragged back to `1:1`. `gridSafe` marks the relations whose bar stays a whole multiple of the anchor's. `3:4` and `4:3` are polymetric, so `quantizeAllToAnchorGrid` **skips them** (`isGridSafeRelation`) and names them in the grid chip as `off-grid by choice` — rounding a slot to a bar it does not share produces a loop that is not a whole number of *its* bars and never repeats cleanly.
 - **Stale detection**: `staleTempoIds` compares each stretched slot's ratio against what the anchor's *current* BPM implies. Mismatch → amber `↻ Re-lock Tempo`. Shares `tempoStretchRatio()` with the stretch itself so the two cannot disagree.
 - **Re-match**: the transport shows `↻ Re-match N` only while slots are stale, and re-stretches just those (unlike Match Tempos, which rebuilds every slot). An `auto-match on/off` toggle, persisted, does it automatically 600ms after the anchor settles — debounced because dragging a knob would otherwise fire a cascade of buffer rebuilds per frame.
 - **Phase** (`slot.phase`) is a pure *playhead* offset — it shifts **when** a slot lands against the anchor by a fraction of the anchor's bar, and never touches the loop bounds. The engine owns one implementation (`phaseOffsetFor`), exposed as `startPositionFor()` / `setPhaseBarSec()`; `applyPhase` in `SlotStrip` moves by the *difference* from the current phase via `multiEngine.nudgeSlot`.
@@ -294,10 +294,17 @@ run.
 
 ### `.claude/skills/run/drive.mjs` — the only check that runs the real app
 
-`npm test` never executes the app. The driver launches it in headless Chromium, drives the
-transport, and now **renders a real export** and asserts the file is neither tiny nor silent
-— the gap CLAUDE.md used to describe as "export has never actually been rendered". It still
-says nothing about how any of it *sounds*.
+`npm test` never executes the app. The driver launches it in headless Chromium and drives
+the transport, Phase, Move, mute/unmute and Match Tempos. Beyond that it **renders a real
+export** and asserts the file is neither tiny nor silent, fires **Generate** and **Pulse**,
+and runs a **persist** step: it seeds a slot carrying a stretch, loads the page twice, and
+asserts both localStorage and the rendered `STRETCH n%` survive each load — the regression
+that reverted a whole session's tempo work and survived four reasoned fixes.
+
+`playwright-core` is a root devDependency, so `npm install` is the whole setup and
+`npm run drive -- --shots <dir>` runs it. A clean exit is necessary, not sufficient:
+**open the screenshots**. The page renders its shell perfectly while every slot fails to
+decode, and nothing here says anything about how any of it *sounds*.
 
 ### Adding to the suite
 
@@ -379,10 +386,42 @@ Traps that have each actually bitten:
 15. **Octave shift forces `linkPitch: false`** — pitch changes are only audible when unlinked; octave shift buttons set `linkPitch: false` in the same patch.
 16. **`computeIsMatched` allows octave multiples** — lives in `MultiPage.tsx`; uses `((diff % 12) + 12) % 12 < 0.01` so the MATCHED badge stays after octave shifts. Only speed must match exactly; linkPitch is not checked. Re-evaluated on any speed *or* pitch change — clearing only on speed left the badge on after an off-key pitch nudge.
 17. **Never read `entriesRef.current` right after `setEntries`** — the ref only updates on render, so it still holds the previous array. This caused four separate bugs (stretch restore silently no-opping, quantize using pre-stretch bounds, loop fractions saved against the wrong duration, stale persist in `handleStretchChange`). Derive from the updater's `prev` callback, or read live values from the engine (`getLoopStart`/`getLoopEnd`/`getBuffer`), which `swapBuffer` keeps current.
+
+17a. **A yield is not a commit — and neither is a `setEntries` updater running.** The
+    corollary to 17, and it cost five "fixed" claims in a row before a headless repro found
+    it. Three shapes all look safe and are not:
+
+    - **`await new Promise((r) => setTimeout(r, 0))` then read `entriesRef`.** The timer
+      fires on the macrotask queue; React's commit is not scheduled against it. On the
+      decode path `stretching: true` commits only AFTER the whole synchronous rebuild has
+      run, so the first commit a watcher sees still carries `stretch: 1`.
+    - **Capturing a value inside an updater and reading it on the next line**
+      (`setEntries((prev) => { x = next; return next; }); save(x);`). React runs the updater
+      eagerly only while the fiber has no update queued, which is never true on these paths,
+      so `x` is still null.
+    - **Reading `entriesRef` after an `await` of something that writes state.**
+      `await handleLockAll()` rewrites effects and changes the anchor's stretch; the read
+      straight after it is a render behind, and nothing in the shape says so.
+
+    The two allowed shapes: **persist from a `useEffect` on `[entries]`**, skipping commits
+    where the slot is still mid-flight (`if (e.stretching) continue;`), or **read inside an
+    updater that hands back `prev` unchanged** —
+    `setEntries((prev) => { committed = prev; return prev; });`. The second is a no-op React
+    bails on, so it costs no render. `surfaceCoverage` enforces both shapes; do not reason
+    per-site about which fields the previous write happened to touch.
+
+17b. **`holdSlotStretch` / `releaseSlotStretch` guard the restore window inside
+    `saveSlotSettings` itself** (`multiSettings.ts`), not at the call sites. A restoring slot
+    is published at `stretch: 1` and rebuilt a second later; every writer in that gap would
+    save the 1 over the restored ratio, and once saved, `restoreStretch` evaluates to `null`
+    on the next load and the field is dropped — unrecoverable. Guarding the six callers does
+    not work: the one that bites is whichever was overlooked. The hold is released in the
+    `.finally` of `reapplyStretch`, and an explicit stretch or match during the window
+    supersedes it.
 18. **Sessions store loop bounds as absolute seconds; per-slot settings store fractions** — the two layers disagree by design. A stretched slot saves seconds in its *stretched* timebase, so session load must divide by `slot.stretch` before clamping against the freshly decoded (unstretched) buffer. Skipping the division truncated loops and compounded on every save/load cycle.
 19. **Phase offsets do not scale with the buffer** — a phase is a fraction of the *anchor's* bar, and the anchor's tempo does not change when a slot is stretched. So a stretch needs no phase bookkeeping at all: `swapBuffer` rescales the loop region and the playhead, and the bar length is unchanged. Applying phase *before* a stretch is wrong for the same reason — the offset gets scaled with the buffer. `applyRestoredPhase` runs after `reapplyStretch` on the decode path.
 20. **Phase lives only in the playhead, so every re-anchor path must add it back** — bounds reload from storage on their own, a read position does not. Five paths: `rewindAll`, `play(fromLoopStart)`, per-slot rewind (`startPositionFor`), and `playSlot` / `startSilencedSlots` (both via `matchingLoopPosition`). `matchingLoopPosition` must also *subtract* the peer's own offset before reading its progress — the peer is whichever slot is first in the map, so unsubtracted its phase becomes everyone else's downbeat. Missing any one of these silently returns a phased slot to the beat while the UI still shows its fraction.
-21. **`saveSlotSettings` replaces the whole record** — every call site must pass `stretch`, `tempoRelation`, `phase`, `soloed`, `bypassMasterSpeed` and `pitchInterval` or a knob turn silently wipes them. There are five call sites; audit all of them when adding a field.
+21. **`saveSlotSettings` replaces the whole record** — every call site must pass `stretch`, `tempoRelation`, `phase`, `soloed`, `bypassMasterSpeed` and `pitchInterval` or a knob turn silently wipes them. There are eight call sites (seven in `MultiPage.tsx`, one in `SlotStrip.tsx`); audit all of them when adding a field. See 17b for the one window where this guard is not enough.
 22. **Transport actions that must be sample-aligned read `Tone.now()` once** — `rewindAll()` and `play(instant, fromLoopStart)` apply one timestamp to every slot. Looping per-slot `seekSlot` calls re-reads the clock each time and smears the start by ~1ms across a full rack.
 23. **Muted / non-soloed slots still run, silently** — they start with Play All at `-Infinity` so unmuting drops them in on the grid. Costs a voice and an effects chain per hidden slot.
 24. **Blocking UI work must yield a frame first** — `stretchBuffer` and `encodeExport` are synchronous and long. Set the spinner state, `await` a frame (`requestAnimationFrame` + `setTimeout`), *then* start the work, or the state is set but never painted and the UI just appears frozen.
@@ -585,14 +624,57 @@ Traps that have each actually bitten:
     bed that never stops — untrimmed, the slot's own reverb is driven far harder than
     straight playback and the tail distorts.
 
-    **Nothing repeats exactly.** `drift` accumulates with the bar count so a figure walks
-    against the rack and comes back; `PULSE_CELL_BEATS` sets a loop to an odd number of
-    beats, which slides against a four-beat one at the SAME tempo and costs no stretch and
-    no pitch change (the 3:4 tempo relation cannot do that); `breatheLevel` is the long
-    swell those records are mostly made of; `enterAtBar` staggers entries so a rack arrives
-    rather than switching on. `makeFigure` reorders the slices into something the source
-    never played and `makeMelody` transposes each step by a SCALE DEGREE — invariant 38's
-    rule, and both are seeded off the pattern so an export matches what played.
+    **Nothing repeats exactly — but the walk WRAPS.** `drift` displaces the figure by a
+    fraction of a step per bar so it slides against the rack and comes all the way round,
+    wrapped into one pattern length. Unwrapped it grows with the transport's running time:
+    0.5 steps a bar is 3%, which after an hour schedules notes nearly two minutes into the
+    future, and with a negative drift two minutes into the *past*, where every note clamps
+    to `now` and the pattern collapses into a buzz. No five-minute test finds that.
+    `PULSE_CELL_BEATS` sets a loop to an odd number of beats, which slides against a
+    four-beat one at the SAME tempo and costs no stretch and no pitch change (the 3:4 tempo
+    relation cannot do that); it now runs to 64, because a sixteen-bar loop is long enough
+    that the SOURCE develops — a chord change, a phrase — under a figure repeating every
+    bar, which is the difference between a loop and a piece of music. `breatheLevel` is the
+    long swell those records are mostly made of, and it **starts at the top of the swell**:
+    a cosine beginning at its trough fades a stem in from near silence on every Play All,
+    which on a rack with the bed at zero reads as the transport being broken.
+
+    **`enterAtBar` is stored but NOT honoured.** Entries a bar apart are the Reich canon
+    form, but a bar here is six seconds or more, so "enter at bar 4" is a stem sitting
+    silent for half a minute after every Play All and every rewind — indistinguishable from
+    a broken transport. The field is kept so a pattern saved with one does not lose it;
+    nothing acts on it. Offset *swells* still stagger the rack.
+
+    **Melody shifts are octaves, fifths and fourths — NOT a scale, and this is the one
+    place invariant 38's rule is deliberately inverted.** A scale works when you play single
+    notes, which is what the hardware sequencer does. These are slices of a finished record:
+    whatever is in one is already a chord in the track's key, and moving a chord by a scale
+    step moves it to a different chord — a C major slice up three semitones is E flat major,
+    out of key against every other stem and against the slices either side of it. That is
+    why the first version sounded dissonant on everything. `DEGREE_SHIFTS` is weighted
+    toward the unison and the octaves, because a figure where every note is transposed is
+    not a melody, it is a different track. `makeFigure` reorders the slices into something
+    the source never played, with each note sounding four steps rather than one — at x4 a
+    step is about thirty milliseconds of tape, and one step per note is a stutter of
+    fragments too short to be notes. Both are seeded off the pattern so an export matches
+    what played.
+
+    **A new stem loads at unity.** `computeAutoGain` measured the buffer and set a level per
+    slot; it is defensible on paper and was wrong in use — every stem arrived at a number
+    nobody chose, and once patterns were involved, where level is the difference between a
+    pulse and a wash, an invisible per-stem offset was something to undo before anything
+    else could be judged. The gain knob runs to **+28dB**, because a pulsing slot plays
+    short slices under a bed and needs the room.
+
+    **The per-slot `↯ Pulse` button matches before it patterns.** Keys, then tempos, then
+    the figure. A pattern is steps of the ANCHOR's bar, so putting one on an unmatched stem
+    gives a figure counted in a bar that stem does not play — heard as the pulse being out
+    of time, fixed by two other buttons nobody told you to press. Both handlers no-op when
+    the slot is already matched, so pressing them costs nothing.
+
+    **The export runs past the last loop pass by the longest release.** A pattern's final
+    notes ring out by their own release; without the extra tail the file cuts them
+    mid-decay, which is audible as the export ending early.
 
     Spec and the decisions behind it: `docs/pulse-mode.md`. All five phases are built.
 

@@ -74,18 +74,48 @@ Paste a YouTube URL and click **Separate** — the server downloads the track an
 
 ## Multi mode (`/`)
 
-Multi-slot stem layering with full per-slot dub effects. Load stems from the library (tracks you've already separated), arrange them into slots, and layer loops with independent effects per slot.
+Multi-slot stem layering with full per-slot dub effects. Load stems from the library (tracks
+you've already separated), arrange them into slots, and layer loops with independent effects
+per slot.
 
-- **Effects per slot**: Gain, Speed, Pitch, Reverb (decay + wet), Delay (time + feedback + wet), Bass, Grit, S.ECHO, B.KNOB, EQ Lo/Mid/Hi
-- **S.ECHO** (Space Echo) — tape wow/flutter character on the delay: wobbles pitch of each echo, darkens and saturates the feedback. Requires Delay wet > 0 to have any effect.
-- **B.KNOB** (Big Knob) — parallel spring reverb send, independent of all other effects. Always adds spring character regardless of other knob settings.
+### Getting slots playing together
+
+- **Key anchor / tempo anchor** — pin one slot as the reference for pitch and one for tempo. Everything else is matched to those two.
+- **⚓ Match All** — matches keys, then tempos, in that order (the only order that holds). `↻ Match Keys` and `↻ Match Tempos` are the single-dimension fallbacks.
+- **Stretch** — changes a slot's length without changing its pitch, so tempo matching and key matching never fight each other.
+- **Tempo dropdown** — play a slot at a multiple of the anchor's tempo (half time, double, 4×, or the polymetric ¾ and 1⅓). Beat detection routinely lands on the wrong multiple; this is the fix.
+- **⇥ Snap** — round the loop to whole bars of the anchor's grid.
+- **Phase** — slide *when* a slot lands against the anchor by a fraction of a bar. **Move** slides *what* is looped, length unchanged.
+- **↻ Re-match** appears when a slot's stretch no longer agrees with the anchor; `auto-match` does it for you.
+
+### Effects per slot
+
+- **Gain, Speed, Pitch, Reverb** (decay + wet), **Delay** (time + feedback + wet), **Bass, Grit, Phaser, Chorus, EQ Lo/Mid/Hi**
+- **Delay time snaps to the grid** — rounded to musical divisions of the anchor's bar, labelled as a plain beat count, and re-derived when the tempo moves.
 - **EQ Lo / Mid / Hi** — 3-band EQ (low shelf 100Hz, peaking 1kHz, high shelf 6kHz), ±12dB each, applied pre-delay/reverb so echoes inherit the EQ tone.
-- **THROW** — momentary per-slot button that blasts the slot through a configurable Space Echo + spring reverb burst. Throw character (delay time, feedback, wet; reverb decay, wet) is set globally in the Throw panel in the transport bar.
-- **Mute / Solo** per slot; **Play All / Pause All / Rewind All** in the transport bar.
+- **S.ECHO** (Space Echo) — tape wow/flutter character on the delay: wobbles pitch of each echo, darkens and saturates the feedback. Requires Delay wet > 0 to have any effect.
+- **B.KNOB** (Big Knob) — parallel spring reverb send, independent of all other effects.
+- S.ECHO and B.KNOB still run, but **their knobs are currently hidden** in the slot strip.
+- **THROW** — momentary per-slot button that blasts the slot through a Space Echo + spring reverb burst. Throw character is set globally in the Throw panel.
+
+### Playing it
+
+- **Chop** — hold to repeat the slice that just played, like a hand on a record. Momentary, and it ends the instant you release. Live only: `● Rec` captures it, Export cannot.
+- **↯ Pulse** — a per-slot step sequencer that re-plays short slices on the anchor's grid, turning a sustained stem into a rhythmic part. Unlike Chop it is saved data, so it persists and renders in exports. One press on a slot picks a loop, matches it, and writes a pattern.
+- **● Rec** — records the live master, so takes keep whatever you played by hand.
+- **Mute / Solo** per slot; **Play All / Pause All** (with a Fade half), **Rewind All**, and a master speed dial.
+
+### Building a rack
+
+- **✨ Suggest** — ranked whole-rack proposals: loops, both anchors, tempo relations, delays and tone, with undo and saved versions.
+- **✦ Generate** — picks three stems that fit from your whole library (scored on cached key and tempo), then sets them up through Suggest.
+- **↯ Pulse Rack** — the same idea aimed at pulse patterns: picks stems with enough attacks to re-trigger, loops and matches them, then writes one figure rotated per voice.
 - **Named sessions** — save/load the full arrangement (slot lineup, all per-slot settings, master settings, throw character).
-- **GENRE** — apply a genre preset (Dub, Lo-fi, Ambient, Dry) across all slots at once, tuned per stem role. Or hit **Randomize All** for random per-stem effects within genre-appropriate ranges.
-- **RANDOM** — instantly build a random session from your stems library, picking one stem role per track and skipping non-viable (silent) stems.
-- **Export** — renders all slots in sync as a WAV/MP3/OGG/FLAC, respecting mute/solo and all effects.
+- **Export** — renders all slots in sync as WAV/MP3/OGG/FLAC, respecting mute/solo and all effects.
+
+### Outboard
+
+- **♪ Outboard** — MIDI clock out follows the *heard* tempo, so slowing the rack slows your hardware with it. Front panels for the Roland Boutiques write patches over CC, plus a bassline sequencer written in scale degrees that follows the key anchor. Chrome only (Safari has no Web MIDI).
 
 ## Mix mode (`/mix`)
 
