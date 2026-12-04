@@ -52,6 +52,10 @@ import {
   loadActiveSessionName,
   saveActiveSessionName,
   loadAutoRelock,
+  loadIdmMode,
+  saveIdmMode,
+  loadIdmBalance,
+  saveIdmBalance,
   saveAutoRelock,
   loadTempoAnchorKey,
   saveTempoAnchorKey,
@@ -275,6 +279,23 @@ export function MultiPage() {
   const [autoRelock, setAutoRelock] = useState<boolean>(loadAutoRelock);
   const autoRelockRef = useRef(autoRelock);
   autoRelockRef.current = autoRelock;
+  // IDM mode: a loop-search preference, read by every path that picks a loop. A ref as well
+  // as state because the pickers run inside async flows that would otherwise close over a
+  // stale value.
+  const [idmMode, setIdmMode] = useState<boolean>(loadIdmMode);
+  const idmModeRef = useRef(idmMode);
+  idmModeRef.current = idmMode;
+  const [idmBalance, setIdmBalance] = useState<number>(loadIdmBalance);
+  const idmBalanceRef = useRef(idmBalance);
+  idmBalanceRef.current = idmBalance;
+  /**
+   * What the loop ranker is handed: `false` when the switch is off, otherwise the dial.
+   *
+   * One helper rather than the ternary at each of the three call sites — a site that reads
+   * only the mode would run the ranking at the default balance while the dial says otherwise,
+   * and nothing on screen would say so.
+   */
+  const idmArg = () => (idmModeRef.current ? idmBalanceRef.current : false as const);
 
   /**
    * Per-buffer BPM cache. estimateBpm costs ~30ms on a 3-minute stem, and stale detection
@@ -2643,7 +2664,7 @@ export function MultiPage() {
         loopEnd: e.slot.loopEnd / (e.stretch || 1),
         stemName: e.slot.stemName,
       })),
-      { keepLoops: suggestKeepLoops, maxDelaySec: EFFECTS_LIMITS.delayTime.max },
+      { keepLoops: suggestKeepLoops, stillLoops: idmArg(), maxDelaySec: EFFECTS_LIMITS.delayTime.max },
     );
     suggestionsRef.current = ranked;
     setSuggestions(ranked);
@@ -2871,7 +2892,7 @@ export function MultiPage() {
       // separated stem, but the onset autocorrelation in `sourceBpm` reads something on
       // almost anything — it is the same fallback stale detection already relies on.
       const bpm = e.detectedBpm ?? sourceBpm(e.sourceBuffer!);
-      const loop = bestLoop(e.sourceBuffer!, bpm);
+      const loop = bestLoop(e.sourceBuffer!, bpm, idmArg());
       if (!(loop.end > loop.start)) continue;
       const patch = { loopStart: loop.start, loopEnd: loop.end };
       multiEngine.updateSlot(e.slot.id, patch);
@@ -3336,7 +3357,7 @@ export function MultiPage() {
     const e = entriesRef.current.find((x) => x.slot.id === id);
     if (!e?.sourceBuffer) return;
     const bpm = e.detectedBpm ?? sourceBpm(e.sourceBuffer);
-    const loop = bestLoop(e.sourceBuffer, bpm);
+    const loop = bestLoop(e.sourceBuffer, bpm, idmArg());
     if (!(loop.end > loop.start)) return;
     const dur = e.sourceBuffer.duration;
     let { start, end } = loop;
@@ -3890,6 +3911,14 @@ export function MultiPage() {
             const next = !autoRelock;
             setAutoRelock(next);
             saveAutoRelock(next);
+          }}
+          idmBalance={idmBalance}
+          onIdmBalanceChange={(v) => { setIdmBalance(v); saveIdmBalance(v); }}
+          idmMode={idmMode}
+          onToggleIdmMode={() => {
+            const next = !idmMode;
+            setIdmMode(next);
+            saveIdmMode(next);
           }}
           tempoAnchorId={tempoAnchorId}
           onGenerate={handleGenerate}

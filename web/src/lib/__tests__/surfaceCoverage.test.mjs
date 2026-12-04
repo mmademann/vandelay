@@ -1934,9 +1934,58 @@ section("12al. the loop search must not pick silence, or a two-bar stub");
      "a window that is half groove and half silence has a healthy mean and a median down "
      + "in the silence — that is the window that kept getting picked");
   ok("loud beats busy beats steady, in that order",
-     /const score = energy \* 3 \+ density \* 2 \+ evenness;/.test(sug),
+     /score = energy \* 3 \+ density \* 2 \+ evenness;/.test(sug),
      "steadiness used to outweigh everything by two to one, and nothing is steadier than "
      + "near-silence: eight lonely hits score a flat 1.0 where a real groove scores 0.6");
+  // IDM mode adds to this score rather than replacing it, and has to stay under energy's
+  // weight of 3 — a still-but-feeble window must not outrank a strong one. The term is also
+  // the ONLY thing the switch changes in here: everything above it, including the silence
+  // gates, applies identically either way.
+  ok("the stillness term is additive and weighted below energy",
+     /if \(still !== false\) \{/.test(sug) && /score \+= stillnessScore\(st\) \* w\.stillness;/.test(sug),
+     "replacing the score rather than adding to it would discard the silence and density work");
+  ok("stillness defaults off, so every existing caller keeps today's ranking",
+     /still: number \| false = false,/.test(sug),
+     "a scoring change that needs no switch is a scoring change nobody can turn off");
+  // The scale half. Stillness and pull say the harmony does not MOVE; colour and withheld say
+  // what it IS, and that is the half you actually hear as the sound of these records. Both
+  // are inside the same `if (still)` so one switch still governs everything.
+  ok("the scale terms ride in the same switch, through the one weighting helper",
+     /const sc = scaleCharacterIn\(prof, s, s \+ len\);/.test(sug)
+     && /score \+= scaleScore\(sc, w\);/.test(sug),
+     "weighting colour and withheld at the call site lets two callers disagree about which "
+     + "half of the scale matters; scaleScore exists so there is one answer");
+  {
+    const ch = read("lib/chroma.ts");
+    ok("the balance is one dial the user can see, not three buried constants",
+       /export const IDM_BALANCE_DEFAULT = 0\.5;/.test(ch) && /export function idmWeights\(/.test(ch),
+       "six listening rounds at the hardcoded midpoint came out consistently ambient techno "
+       + "rather than IDM, which is a taste question with no right answer — and a number "
+       + "nobody can see is a number nobody will remember to revisit");
+    ok("colour asks 'more modal than plain', not 'is this Lydian'",
+       /const colour = advantage \* charHeard;/.test(ch),
+       "scoring one named mode sells one route to the sound as the rule, and rejects "
+       + "Paperclip — same sound, opposite mechanism (an absent degree, not a present one)");
+    ok("all six mode templates carry the same weights, so norms cannot decide the fit",
+       /template\(\[0, 2, 4, 5, 7, 9, 11\], 4, 5\)/.test(ch)
+       && /template\(\[0, 2, 3, 5, 7, 8, 10\], 3, 8\)/.test(ch),
+       "give the plain modes no characteristic degree and their norm is smaller, so they win "
+       + "ties they should lose — Phrygian lost to Aeolian on a textbook flat-2nd voicing "
+       + "because declaring the mode made the template fit worse");
+    ok("every IDM call site reads the dial, not just the switch",
+       /const idmArg = \(\) => \(idmModeRef\.current \? idmBalanceRef\.current : false as const\);/
+         .test(read("pages/MultiPage.tsx")),
+       "a site that reads only the mode runs the ranking at the default balance while the "
+       + "dial on screen says otherwise, and nothing says so");
+    ok("the tonic takes a prior from the bass band",
+       /const BASS_HI_HZ = 200;/.test(ch) && /modalReading\(mean, bassRoot\)/.test(ch),
+       "C Lydian and E natural minor are the same seven notes; a folded chroma cannot say "
+       + "which is home and the fit picked E minor for a C Lydian pentad");
+    ok("both scale terms are gated on pitchedness, like pull",
+       /return \{ colour: colour \* w, withheld: withheld \* w \};/.test(ch),
+       "a drum stem's twelve bins are broadband noise and every degree test over noise "
+       + "returns a confident number about nothing");
+  }
   ok("the hit requirement scales with length",
      /if \(useHits && inWin\.length < bars \* 2\) continue;/.test(sug),
      "two hits in the window let an eight-bar stretch of near-silence clear the same bar as a busy one");

@@ -1,5 +1,6 @@
 import { autoTempoRelation, findHits, isGridSafeRelation, lockingDelays } from "./loopSnap";
 import { rootSemitone } from "./audioAnalysis";
+import { chromaProfile, stillnessIn, pullIn, stillnessScore, scaleCharacterIn, scaleScore, idmWeights } from "./chroma";
 
 /**
  * Rank complete rack setups by how well the loaded stems FIT each other.
@@ -318,6 +319,19 @@ export function rankLoops(
   bpm: number | undefined,
   bars: number,
   count: number,
+  /**
+   * Prefer windows where the harmony sits still — IDM mode (docs/idm-mode.md).
+   *
+   * `false` is off, and off keeps today's ranking byte for byte for every existing caller.
+   * A NUMBER turns it on and is the STILL ←→ MODAL balance, 0 to 1 — see `idmWeights`.
+   *
+   * On, four terms join the score: stillness and pull ask whether the harmony GOES anywhere,
+   * colour and withheld ask what it IS. The whole block is weighted BELOW energy
+   * deliberately, so loudness still decides and the harmony breaks ties. A preference, never
+   * a gate — on a stem with no still section nothing is rejected, the ordering just stops
+   * caring.
+   */
+  still: number | false = false,
 ): SuggestedLoop[] {
   const dur = buffer.duration;
   if (!bpm || !(bpm > 0)) return [];
@@ -375,7 +389,28 @@ export function rankLoops(
     // Loud first, busy second, steady third. Energy is allowed past 1 up to 1.5 so a
     // genuinely strong section outranks a merely adequate one.
     const energy = Math.min(median, 1.5) / 1.5;
-    const score = energy * 3 + density * 2 + evenness;
+    let score = energy * 3 + density * 2 + evenness;
+
+    // The harmony terms ride on top rather than replacing anything, and under energy's weight
+    // of 3, so a still-but-feeble window cannot outrank a strong one. The silence problem this
+    // could otherwise have is already handled above: MIN_MEDIAN and MAX_DEAD reject an empty
+    // window before it is ever scored, which is why there is no second energy floor here.
+    //
+    // Four terms, two questions. Stillness and pull ask whether the harmony GOES anywhere;
+    // colour and withheld ask what it IS. Both halves are needed: a static window of plain
+    // major is a loop, not a mood, and a Lydian window that cadences every bar is a song.
+    if (still !== false) {
+      const w = idmWeights(still);
+      const prof = chromaProfile(buffer);
+      const st = stillnessIn(prof, s, s + len);
+      if (st !== null) {
+        score += stillnessScore(st) * w.stillness;
+        const pull = pullIn(prof, s, s + len);
+        if (pull !== null) score -= pull;
+      }
+      const sc = scaleCharacterIn(prof, s, s + len);
+      if (sc !== null) score += scaleScore(sc, w);
+    }
     scored.push({ start: s, score });
   }
   // No window at this length is playing enough to be worth looping. Returning bar 0 here
@@ -399,12 +434,12 @@ export function rankLoops(
  * Length is chosen for this stem's own tempo so the result lands in the target seconds
  * window rather than at a fixed bar count — see barChoicesFor.
  */
-export function bestLoop(buffer: AudioBuffer, bpm: number | undefined): SuggestedLoop {
+export function bestLoop(buffer: AudioBuffer, bpm: number | undefined, still: number | false = false): SuggestedLoop {
   const dur = buffer.duration;
   if (!bpm || !(bpm > 0)) return { start: 0, end: dur, bars: 0 };
   const choices = barChoicesFor(bpm, dur);
   for (const bars of [...choices].reverse()) {
-    const ranked = rankLoops(buffer, bpm, bars, 1);
+    const ranked = rankLoops(buffer, bpm, bars, 1, still);
     if (ranked.length > 0) return ranked[0];
   }
   return { start: 0, end: dur, bars: 0 };
@@ -505,6 +540,12 @@ function pulseRank(stemName: string | null): number {
 export interface SuggestOptions {
   /** Keep whatever loops the user has already drawn, and only decide the rest. */
   keepLoops?: boolean;
+  /**
+   * IDM mode: prefer loops where the harmony sits still. Off = today's ranking exactly.
+   * Only reaches the loop search; it changes no other dimension of a suggestion.
+   */
+  /** `false` off, or the STILL ←→ MODAL balance 0..1. See `rankLoops`. */
+  stillLoops?: number | false;
   /** Ceiling for a delay time, from the knob's own range. */
   maxDelaySec: number;
 }
@@ -539,7 +580,7 @@ export function suggestSetups(slots: SuggestSlot[], opts: SuggestOptions): Sugge
     }
     const all: SuggestedLoop[] = [];
     for (const bars of barChoicesFor(s.detectedBpm!, s.sourceBuffer!.duration)) {
-      all.push(...rankLoops(s.sourceBuffer!, s.detectedBpm, bars, POSITIONS_PER_LENGTH));
+      all.push(...rankLoops(s.sourceBuffer!, s.detectedBpm, bars, POSITIONS_PER_LENGTH, opts.stillLoops));
     }
     loopOptions.set(s.id, all.length > 0 ? all : [{ start: 0, end: s.sourceBuffer!.duration, bars: 0 }]);
   }

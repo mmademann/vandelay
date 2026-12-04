@@ -3,6 +3,7 @@ import type { StemName } from "../audio/dubEngine";
 import type { PanelState as MidiPanelState } from "./midiDevices";
 import type { Pattern as MidiPattern } from "./midiSequencer";
 import type { EffectsState } from "../store";
+import { IDM_BALANCE_DEFAULT } from "./chroma";
 
 export interface MultiSlot {
   id: string;
@@ -304,6 +305,47 @@ export function loadAutoRelock(): boolean {
 
 export function saveAutoRelock(on: boolean): void {
   try { localStorage.setItem(AUTO_RELOCK_KEY, on ? "1" : "0"); } catch {}
+}
+
+/**
+ * IDM mode — prefer loops where the harmony sits still. See docs/idm-mode.md.
+ *
+ * Default OFF, and off means today's behaviour byte for byte. It has to be a visible switch
+ * rather than a scoring change because `✦ Generate` and `↯ Pulse Rack` both take
+ * suggestion 0 without showing the list, so a silent change to the ranking would alter both
+ * one-press buttons invisibly.
+ *
+ * Persisted the same way as auto-relock, and like auto-relock it is deliberately NOT in the
+ * `multi-state.json` snapshot: that file carries slot settings, sessions and presets, not
+ * transport preferences.
+ */
+const IDM_MODE_KEY = "vandelay:multi:idm-mode:v1";
+
+export function loadIdmMode(): boolean {
+  try { return localStorage.getItem(IDM_MODE_KEY) === "1"; } catch { return false; }
+}
+
+export function saveIdmMode(on: boolean): void {
+  try { localStorage.setItem(IDM_MODE_KEY, on ? "1" : "0"); } catch {}
+}
+
+/**
+ * The STILL ←→ MODAL balance, 0..1. Only meaningful while IDM mode is on.
+ *
+ * Separate key rather than a field on the mode flag, so turning IDM off and on again comes
+ * back where you left the dial rather than at the default.
+ */
+const IDM_BALANCE_KEY = "vandelay:multi:idm-balance:v1";
+
+export function loadIdmBalance(): number {
+  try {
+    const v = Number(localStorage.getItem(IDM_BALANCE_KEY));
+    return Number.isFinite(v) && v >= 0 && v <= 1 ? v : IDM_BALANCE_DEFAULT;
+  } catch { return IDM_BALANCE_DEFAULT; }
+}
+
+export function saveIdmBalance(v: number): void {
+  try { localStorage.setItem(IDM_BALANCE_KEY, String(Math.max(0, Math.min(1, v)))); } catch {}
 }
 
 // Master speed — persisted like throw settings so it survives outside a named session

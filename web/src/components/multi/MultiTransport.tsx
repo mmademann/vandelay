@@ -217,6 +217,10 @@ interface Props {
   onRelockStale: () => void;
   autoRelock: boolean;
   onToggleAutoRelock: () => void;
+  idmMode: boolean;
+  idmBalance: number;
+  onIdmBalanceChange: (v: number) => void;
+  onToggleIdmMode: () => void;
   tempoAnchorId: string | null;
   onGenerate: () => void;
   onPulsify: () => void;
@@ -231,7 +235,17 @@ function buildExportFilename(activeSessionName: string | null, slotTitles: strin
   return `${unique.slice(0, 2).join(" × ")} +${unique.length - 2}`;
 }
 
-export function MultiTransport({ masterSettings, slotCount, referenceSlotId, activeSessionName, slotTitles, getSlotsAndBuffers, onStopAll, onPlayAll, onRewindAll, onThrowSettingsChange, chopSettings, onChopSettingsChange, synthPanel, onToggleSynthPanel, onMasterSpeedChange, throwPresets, onSaveThrowPreset, onDeleteThrowPreset, onApplyThrowPreset, isPlaying, onMatchAll, onTempoMatchAll, onLockAll, onComputeSuggestions, onPickSuggestion, suggestions, suggestIndex, onUndoSuggest, onBackfill, backfillNote, suggestNote, suggestKeepLoops, onToggleKeepLoops, versions, onSaveVersion, onRestoreVersion, onDeleteVersion, slotsLoading, staleTempoCount, matchStatus, onRelockStale, autoRelock, onToggleAutoRelock, tempoAnchorId, onGenerate, onPulsify, generateDisabled }: Props) {
+export function MultiTransport({ masterSettings, slotCount, referenceSlotId, activeSessionName, slotTitles, getSlotsAndBuffers, onStopAll, onPlayAll, onRewindAll, onThrowSettingsChange, chopSettings, onChopSettingsChange, synthPanel, onToggleSynthPanel, onMasterSpeedChange, throwPresets, onSaveThrowPreset, onDeleteThrowPreset, onApplyThrowPreset, isPlaying, onMatchAll, onTempoMatchAll, onLockAll, onComputeSuggestions, onPickSuggestion, suggestions, suggestIndex, onUndoSuggest, onBackfill, backfillNote, suggestNote, suggestKeepLoops, onToggleKeepLoops, versions, onSaveVersion, onRestoreVersion, onDeleteVersion, slotsLoading, staleTempoCount, matchStatus, onRelockStale, autoRelock, onToggleAutoRelock, idmMode, idmBalance, onIdmBalanceChange, onToggleIdmMode, tempoAnchorId, onGenerate, onPulsify, generateDisabled }: Props) {
+  /**
+   * Shared look for the three buttons the IDM switch governs.
+   *
+   * One constant rather than per-button classes so they cannot drift: the point of tinting
+   * them is that you can see at a glance which buttons the switch beside them affects.
+   */
+  const idmTint = idmMode
+    ? "bg-violet-500/15 text-violet-200 ring-1 ring-violet-400/30 hover:bg-violet-500/25 hover:text-violet-100"
+    : "bg-muted/80 text-foreground/70 hover:text-foreground hover:bg-muted";
+
   const [loopCount, setLoopCount] = useState(1);
   const [recording, setRecording] = useState(false);
   const [recElapsed, setRecElapsed] = useState(0);
@@ -957,6 +971,63 @@ export function MultiTransport({ masterSettings, slotCount, referenceSlotId, act
             all the same idea: a complete rack state. A suggestion is one the app proposed,
             a version is one you kept, and either is applied the same way. So they live in
             one list, and opening it no longer commits you to anything. */}
+        {/* The IDM switch, at the head of the three buttons it changes.
+            A two-way switch rather than a checkbox or a suffix on each button: it changes
+            what Suggest, Generate and Pulse Rack do, and those three tint together so the
+            coupling is visible without reading anything. Off is the left position and is
+            today's behaviour exactly — Generate and Pulse Rack both take suggestion 0
+            without showing the list, so this cannot be a silent scoring change.
+            It is NOT gated on slotCount: Generate is the one button that works on an
+            empty rack, and it is the likeliest way to use this, so hiding the switch
+            until two slots are loaded hid it exactly when it was wanted.
+            See docs/idm-mode.md. */}
+        <div
+            className="flex shrink-0 overflow-hidden rounded ring-1 ring-border/60"
+            title="Normal picks the loudest, busiest loops. IDM prefers the bars where the chords stop moving — the sound does not resolve, it hangs. Affects Suggest, Generate and Pulse Rack; changes nothing already loaded."
+          >
+            {([false, true] as const).map((want) => (
+              <button
+                key={String(want)}
+                type="button"
+                onClick={() => { if (idmMode !== want) onToggleIdmMode(); }}
+                className={`px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wide transition ${
+                  idmMode === want
+                    ? want
+                      ? "bg-violet-500/25 text-violet-200"
+                      : "bg-muted text-foreground/86"
+                    : "bg-transparent text-foreground/40 hover:text-foreground/70"
+                }`}
+              >
+                {want ? "IDM" : "Normal"}
+              </button>
+            ))}
+        </div>
+
+        {/* The one dial, and only while the switch it belongs to is on.
+            STILL and ALIEN rather than a pair of weights: three numbers moving against each
+            other is the decision fatigue the user ruled out, and "a number nobody can see is
+            a number nobody will remember to revisit" was their objection to hardcoding them.
+            ALIEN is their own word for what the scale half does. The midpoint reproduces the
+            constants these replaced exactly. */}
+        {idmMode && (
+          <div
+            className="flex shrink-0 items-center gap-2 rounded bg-muted/40 px-2.5 py-1 ring-1 ring-violet-400/20"
+            title="Left prefers loops where the harmony sits still — hypnotic, nothing moving. Right prefers odd scales and the notes a track leaves out. Affects which seconds of each stem get looped; it changes nothing already loaded."
+          >
+            <span className="text-[9px] font-bold uppercase tracking-wide text-foreground/40">Still</span>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={5}
+              value={Math.round(idmBalance * 100)}
+              onChange={(e) => onIdmBalanceChange(Number(e.target.value) / 100)}
+              className="h-1 w-24 cursor-pointer appearance-none rounded bg-foreground/15 accent-violet-400"
+            />
+            <span className="text-[9px] font-bold uppercase tracking-wide text-violet-300/70">Alien</span>
+          </div>
+        )}
+
         {slotCount >= 2 && (
           <div className="relative shrink-0">
             <button
@@ -972,7 +1043,7 @@ export function MultiTransport({ masterSettings, slotCount, referenceSlotId, act
               className={`shrink-0 rounded px-3 py-1.5 text-xs font-bold uppercase tracking-wide transition disabled:opacity-30 ${
                 suggestOpen
                   ? "bg-accent/20 text-accent ring-1 ring-accent/40"
-                  : "bg-muted/80 text-foreground/70 hover:text-foreground hover:bg-muted"
+                  : idmTint
               }`}
             >
               ✨ Suggest
@@ -989,7 +1060,11 @@ export function MultiTransport({ masterSettings, slotCount, referenceSlotId, act
             {suggestOpen && (
               <div
                 ref={suggestPanelRef}
-                className="absolute left-0 top-full mt-1 z-50 flex w-[28rem] max-h-[min(70vh,34rem)] flex-col gap-2 rounded-md border border-border/55 bg-zinc-800/95 p-3 shadow-xl ring-1 ring-border/45 backdrop-blur-sm"
+                /* Hangs from the button's RIGHT edge, not its left. The transport wraps, so
+                   Suggest routinely ends up within 28rem of the window edge and a left-anchored
+                   panel ran its last column — clarity, the one number that says whether the
+                   stems will mask each other — off-screen with no scrollbar to reveal it. */
+                className="absolute right-0 top-full mt-1 z-50 flex w-[28rem] max-h-[min(70vh,34rem)] flex-col gap-2 rounded-md border border-border/55 bg-zinc-800/95 p-3 shadow-xl ring-1 ring-border/45 backdrop-blur-sm"
               >
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] font-semibold uppercase tracking-widest text-foreground/60">Suggestions</span>
@@ -1160,7 +1235,7 @@ export function MultiTransport({ masterSettings, slotCount, referenceSlotId, act
           type="button"
           onClick={onGenerate}
           disabled={generateDisabled}
-          className="shrink-0 rounded px-3 py-1.5 text-xs font-bold uppercase tracking-wide bg-muted/80 text-foreground/70 transition hover:text-foreground hover:bg-muted disabled:opacity-30"
+          className={`shrink-0 rounded px-3 py-1.5 text-xs font-bold uppercase tracking-wide transition disabled:opacity-30 ${idmTint}`}
           title="Build a rack from three stems that fit — picked on key and tempo, then loops, phase and tone chosen by Suggest, and keys and tempos matched"
         >
           ✦ Generate
@@ -1173,7 +1248,7 @@ export function MultiTransport({ masterSettings, slotCount, referenceSlotId, act
           type="button"
           onClick={onPulsify}
           disabled={generateDisabled}
-          className="shrink-0 rounded px-3 py-1.5 text-xs font-bold uppercase tracking-wide bg-muted/80 text-foreground/70 transition hover:text-sky-300 hover:bg-muted disabled:opacity-30"
+          className={`shrink-0 rounded px-3 py-1.5 text-xs font-bold uppercase tracking-wide transition disabled:opacity-30 ${idmTint}`}
           title="Pulse the rack — one figure, rotated so the voices interlock, each voice tilted into its own register. Also clears grit and bass boost and shortens the reverb on every slot, because a wash buries the attacks."
         >
           ↯ Pulse Rack

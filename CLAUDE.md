@@ -3,7 +3,21 @@
 Personal-use "slowed + reverb" web app. Four routes: **`/`** (multi-slot stem layering with dub effects), **`/single`** (single track), **`/mix`** (multi-track + drums), **`/stems`** (demucs stem separation). Legacy `/multi` redirects to `/`, preserving `?slots=`.
 
 **User-facing behavior** (features, defaults, export options): see `README.md`.  
-**Implementation details** (limits, keys, presets): read the source — don't trust hardcoded values in this file.
+**Implementation details** (limits, keys, presets): read the source — don't trust hardcoded values in this file.  
+**What the music is supposed to sound like** (why these features exist, and what is still
+unbuilt): see `docs/aesthetic.md`. Read it before proposing a feature — it is the
+yardstick for whether one belongs here. Two areas have their own design docs:
+`docs/idm-mode.md` (the chroma scanner and its scale scoring — **built**; re-rooting and
+DROWN — not; cents detune is cut there, with the reason) and
+`docs/under-beat.md` (the minimal groove layer, and why it is scheduled last).
+
+**IDM mode** is the `NORMAL | IDM` switch in the multi transport, off by default and
+persisted. On, `rankLoops` adds four terms from `web/src/lib/chroma.ts` — stillness and pull
+ask whether the harmony *goes* anywhere, colour and withheld ask what it *is*, and the
+**STILL ←→ ALIEN** slider beside the switch sets the balance between the two halves
+(`idmWeights`, persisted; its midpoint reproduces the constants it replaced). It governs Suggest, Generate and Pulse
+Rack, which tint with the switch; off is today's ranking byte for byte. Every number in that
+file was forced by a measurement or a defect — read its header before changing one.
 
 ## Working in this repo
 
@@ -108,7 +122,7 @@ collision made a grep in this area ambiguous. `sanitizeEffects` still reads the 
   falls back to `PercivalBpmEstimator`, and logs the reason. A cached record holding a key
   but no BPM counts as incomplete so old tracks heal on load.
 - **Pinning a tempo anchor re-measures its tempo from that slot's loop** (`redetectAnchorTempo`
-  in `MultiPage.tsx`, via `analyzeTempoIn`). Load-time detection reads the middle of the
+  in `MultiPage.tsx`, via `redetectFromLoop` → `analyzeRegion`). Load-time detection reads the middle of the
   file, which guesses where the beat lives; by the time a slot is pinned, the loop has been
   chosen deliberately. Only on pinning — the anchor's BPM is the grid the whole rack sits on,
   so re-measuring it on every loop drag would restretch every slave mid-session. A short loop
@@ -196,7 +210,10 @@ web/src/
   lib/               Loaders, caches, persistence, format helpers, presets
     multiSettings.ts    MultiSlot/Session types, per-slot localStorage CRUD, named sessions, anchor key, throw settings
     multiExport.ts      MultiExportFile type, buildExport/saveExportToServer/loadExportFromServer/applyImport — full state backup to server
-    vibePresets.ts       GENRE_PRESETS (Dub/Lo-fi/Ambient/Dry × stem role), STEM_AUTO_PRESETS, randomizeEffects(), RANDOMIZE_RANGES
+    vibePresets.ts       DEAD CODE — zero importers. GENRE_PRESETS, STEM_AUTO_PRESETS,
+                         randomizeEffects(), RANDOMIZE_RANGES. Nothing in the app reads this
+                         file; kept only because the recipe values are useful reference.
+                         Do not build on it.
     generateSlots.ts      buildGenerateSlots() — picks THREE stems that fit, scored on cached key + BPM from
                          trackMetaCache using Suggest's own keyDistance/stretchCost. Replaced randomCombinator,
                          which shuffled. Picking is metadata-only (a library-wide search cannot decode); the
@@ -691,9 +708,11 @@ Traps that have each actually bitten:
 - **Delay time snaps to musical divisions** — `snapDelayToTempo()` rounds `delayTime` to the nearest division of the anchor's bar (`DELAY_DIVISIONS`, 0.06 through 16 beats, including dotted and triplet). **Labels are a plain beat count (`0.33`, `0.5`, `1`, `1.5`), not note values.** `1/8` is only a length if you read music — it means an eighth *note*, which is half a beat. Note names with spelled-out suffixes (`1/16 dot`, `1/8 trip`) were the previous attempt and still required decoding; numbers also make the uneven spacing visible. Arrow keys step by division *index* via `stepDelayDivision()` — a fixed seconds step is either too small to escape the current division (the snap pulls it back, so the key looks dead) or large enough to skip several.
 - **Three tempo props, three time domains** — getting these confused has caused the same bug twice. `anchorBpm` is the anchor's raw tempo, deliberately withheld from the anchor slot so its Snap uses its own; `gridBpm` is the *heard* tempo (raw × speed × master ÷ stretch) and drives **Delay**, because an echo happens in real time; `rawGridBpm` is the *file* tempo including the anchor and drives **Phase**, because loop bounds are buffer positions that playback rate does not move. Snap and quantize also work in file time. Using the heard tempo for Phase, or the raw tempo for Delay, is wrong by exactly the speed factor.
 - **S.ECHO and B.KNOB are removed, nodes and all.** They were hidden from the rack first and
-  the effects left running, which is the state to avoid: `GENRE_PRESETS` and
-  `RANDOMIZE_RANGES` still wrote them (`bigKnobWet` up to 0.6), so Suggest and Generate could
-  bury a slot in spring reverb with no visible control and nothing but Reset to undo it. Gone
+  the effects left running, which is the state to avoid — an effect with no control cannot be
+  turned down or undone, and nothing in the UI says it is there. (`GENRE_PRESETS` and
+  `RANDOMIZE_RANGES` in `vibePresets.ts` also still wrote them, `bigKnobWet` up to 0.6, but
+  that file has zero importers and is dead, so it was never a live path to the bug — the
+  running nodes were.) Gone
   from `EffectsState`, so a saved slot or preset holding one is ignored on load and loses the
   field on its next save. `spaceEchoWow` was `TapeDelay`'s only input, so its feedback filter,
   saturation and wow LFO went too, and the Throw panel's headings — which borrowed the two
